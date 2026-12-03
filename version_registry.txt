@@ -1,0 +1,15 @@
+# FARM-ROOT — Version, Build & Index Registry
+# Index statuses strictly use English values: Present | Absent
+
+[V3.03.100]
+Date: 2026-12-03
+Build-Index: NABL4
+Build-Status: Success
+Summary: Native Android (Farm/Admin) + Windows PC Admin client (Compose Desktop + Native Bluetooth DLL), offline IPC, persistent Trusted Admins, Happ VPN auto-recovery, independent Farm operation. Prior build attempts were not tracked automatically; developer estimate = 4 large builds (NABL4). User-approved RS performance optimization.
+Indexes:
+  LS: Absent
+  RS: Present
+  ADM: Absent
+  A: Absent
+  NABL: Present
+
