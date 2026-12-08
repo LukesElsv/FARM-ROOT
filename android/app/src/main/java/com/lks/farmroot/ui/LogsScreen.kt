@@ -77,6 +77,7 @@ fun LogsScreen(
                     selected = subTab == idx,
                     theme = theme,
                     icon = icon,
+                    enableSlideAndGlow = false,
                     onClick = {
                         subTab = idx
                         vm.haptics.play(HapticPattern.TAP)

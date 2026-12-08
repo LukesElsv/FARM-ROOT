@@ -73,7 +73,10 @@ object FarmPaths {
             farmversRoot, versionsDir, dataRoot, botsDir, queueDir, timersDir,
             logsDir, settingsDir, stateDir, pendingDir, collectionsDir, appCmdDir, appResDir
         ).forEach { dir ->
-            if (!dir.exists()) dir.mkdirs()
+            try {
+                if (!dir.exists()) dir.mkdirs()
+            } catch (_: Throwable) {
+            }
         }
     }
 

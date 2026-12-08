@@ -9,8 +9,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import com.lks.farmroot.core.*
+import com.lks.farmroot.service.FarmForegroundService
 import com.lks.farmroot.service.RelaunchService
 import org.json.JSONObject
 import java.io.File
@@ -21,7 +23,18 @@ import java.util.concurrent.atomic.AtomicLong
 class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     private val cmdSeq = AtomicLong(1L)
     private val actionLock = Any()
+    private val scriptLifecycleLock = Any()
     @Volatile private var cachedRoot: Pair<Boolean, String>? = null
+    @Volatile private var lastRootCheckAtMs: Long = 0L
+    @Volatile private var termuxReadyConfirmed: Boolean = false
+    @Volatile private var cachedVersionsKey: Pair<Long, Int>? = null
+    @Volatile private var cachedVersionsList: List<VersionItem> = emptyList()
+    @Volatile private var cachedScriptVerMod: Long = -1L
+    @Volatile private var cachedScriptVer: String = "V3.03.100"
+    @Volatile private var cachedHappInstalled: Boolean? = null
+    @Volatile private var happInstalledCheckedAtMs: Long = 0L
+    @Volatile private var lastRootVpnCheckAtMs: Long = 0L
+    @Volatile private var lastRootVpnActive: Boolean = false
     @Volatile var connectedAdminPeer: PeerDeviceInfo = PeerDeviceInfo(roleLabel = "Admin", connected = false)
         private set
     @Volatile var connectedAdminsList: List<PeerDeviceInfo> = emptyList()
@@ -49,11 +62,31 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         return try {
             if (file.exists() && file.canRead()) {
                 file.readText(Charsets.UTF_8).trim()
+            } else if (prefs.role == DeviceRole.FARM && cachedRoot?.first == true) {
+                val safePath = file.absolutePath.replace("'", "'\\''")
+                val res = RootShell.exec("cat '$safePath' 2>/dev/null", 3L)
+                if (res.ok && res.stdout.isNotEmpty()) res.stdout.trim() else default
             } else {
                 default
             }
         } catch (_: Throwable) {
             default
+        }
+    }
+
+    private fun readLinesSafe(file: File): List<String> {
+        return try {
+            if (file.exists() && file.canRead()) {
+                file.readLines(Charsets.UTF_8)
+            } else if (prefs.role == DeviceRole.FARM && cachedRoot?.first == true) {
+                val safePath = file.absolutePath.replace("'", "'\\''")
+                val res = RootShell.exec("cat '$safePath' 2>/dev/null", 3L)
+                if (res.ok && res.stdout.isNotEmpty()) res.stdout.lines() else emptyList()
+            } else {
+                emptyList()
+            }
+        } catch (_: Throwable) {
+            emptyList()
         }
     }
 
@@ -220,7 +253,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         FarmPaths.ensureDirectories()
         val id = "${System.currentTimeMillis()}_${cmdSeq.getAndIncrement()}"
         val file = File(FarmPaths.appCmdDir, "$id.cmd")
-        writeTextAtomic(file, "$id|$action|$arg1|$arg2\n")
+        writeTextReliable(file, "$id|$action|$arg1|$arg2\n")
         return id
     }
 
@@ -272,10 +305,10 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         if (!bf.exists()) {
             val interval = readText(File(dir, "interval.txt"), "3600").toLongOrNull() ?: 3600L
             val cmd = readText(File(dir, "cmd.txt"), "/start")
-            val target = readText(File(FarmPaths.timersDir, "target_${botId}_b1.txt")).toLongOrNull() ?: 0L
+            val target = readText(FarmPaths.timersDir, "target_${botId}_b1.txt", "0").toLongOrNull() ?: 0L
             return listOf(BotBatch("b1", interval, 1, cmd, "interval", "", 0, target))
         }
-        return bf.readLines(Charsets.UTF_8)
+        return readLinesSafe(bf)
             .filter { it.isNotBlank() && it.contains("|") }
             .mapNotNull { line ->
                 val p = line.split("|")
@@ -291,6 +324,9 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
                 BotBatch(bid, interval, xCount, cmd, type, hhmm, rem, target)
             }
     }
+
+    private fun readText(dir: File, child: String, default: String = ""): String =
+        readText(File(dir, child), default)
 
     fun toggleBot(botId: String) {
         val f = File(FarmPaths.botsDir, "$botId/enabled.txt")
@@ -560,9 +596,13 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     fun readVersions(): List<VersionItem> {
         val dir = FarmPaths.versionsDir
         if (!dir.exists()) return emptyList()
-        val files = dir.listFiles { f -> f.isFile && (f.name.endsWith(".txt") || f.name.endsWith(".sh")) }
-            ?.sortedByDescending { it.lastModified() }
+        val rawFiles = dir.listFiles { f -> f.isFile && (f.name.endsWith(".txt") || f.name.endsWith(".sh")) }
             ?: return emptyList()
+        val cacheKey = dir.lastModified() to rawFiles.size
+        if (cachedVersionsKey == cacheKey && cachedVersionsList.isNotEmpty()) {
+            return cachedVersionsList
+        }
+        val files = rawFiles.sortedByDescending { it.lastModified() }
         return files.mapIndexed { idx, file ->
             var ver = file.nameWithoutExtension
             var date = ""
@@ -581,6 +621,9 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             } catch (_: Throwable) {
             }
             VersionItem(idx + 1, file.name, ver, date, file.length())
+        }.also {
+            cachedVersionsKey = cacheKey
+            cachedVersionsList = it
         }
     }
 
@@ -588,22 +631,20 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         return try {
             FarmPaths.ensureDirectories()
             val bundled = context.assets.open("farm/farm_V3.03.100.txt").bufferedReader().use { it.readText() }
-            val existingV303 = if (FarmPaths.v303ScriptFile.exists()) {
-                try { FarmPaths.v303ScriptFile.readText(Charsets.UTF_8) } catch (_: Throwable) { "" }
-            } else ""
-            if (existingV303 != bundled) {
-                writeTextAtomic(FarmPaths.v303ScriptFile, bundled)
+            val existingV303 = readText(FarmPaths.v303ScriptFile, "")
+            if (existingV303 != bundled.trim()) {
+                writeTextReliable(FarmPaths.v303ScriptFile, bundled)
             }
             val currentExists = FarmPaths.currentScriptFile.exists()
-            val currentTxt = if (currentExists) {
-                try { FarmPaths.currentScriptFile.readText(Charsets.UTF_8) } catch (_: Throwable) { "" }
-            } else ""
-            val isBundledV303 = !currentExists || currentTxt.contains("FARM_VERSION=\"V3.03.100\"")
-            if (isBundledV303 && currentTxt != bundled) {
-                writeTextAtomic(FarmPaths.currentScriptFile, bundled)
+            val currentTxt = readText(FarmPaths.currentScriptFile, "")
+            val isBundledV303 = !currentExists || currentTxt.isBlank() || currentTxt.contains("FARM_VERSION=\"V3.03.100\"")
+            if (isBundledV303 && currentTxt != bundled.trim()) {
+                writeTextReliable(FarmPaths.currentScriptFile, bundled)
+                val uid = termuxUid()
                 RootShell.exec(
                     "chmod 755 '${FarmPaths.v303ScriptFile.absolutePath}' '${FarmPaths.currentScriptFile.absolutePath}' 2>/dev/null; " +
-                        "if [ -d /data/data/com.termux/files/home ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' /data/data/com.termux/files/home/farm_root.txt && chmod 700 /data/data/com.termux/files/home/farm_root.txt; fi",
+                        "if [ -d '$termuxHome' ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' '$termuxHome/farm_root.txt' && " +
+                        "chown $uid:$uid '$termuxHome/farm_root.txt' 2>/dev/null; chmod 700 '$termuxHome/farm_root.txt' 2>/dev/null; fi",
                     6L
                 )
                 ALogger.log("CORE-SYNC", "Updated farm_current.txt from bundled V3.03.100 asset")
@@ -620,14 +661,22 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         return try {
             FarmPaths.ensureDirectories()
             val content = context.assets.open("farm/farm_V3.03.100.txt").bufferedReader().use { it.readText() }
-            writeTextAtomic(FarmPaths.v303ScriptFile, content)
-            writeTextAtomic(FarmPaths.currentScriptFile, content)
-            RootShell.exec(
+            writeTextReliable(FarmPaths.v303ScriptFile, content)
+            writeTextReliable(FarmPaths.currentScriptFile, content)
+            val uid = termuxUid()
+            val res = RootShell.exec(
                 "chmod 755 '${FarmPaths.v303ScriptFile.absolutePath}' '${FarmPaths.currentScriptFile.absolutePath}' 2>/dev/null; " +
-                    "if [ -d /data/data/com.termux/files/home ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' /data/data/com.termux/files/home/farm_root.txt && chmod 700 /data/data/com.termux/files/home/farm_root.txt; fi",
+                    "if [ -d '$termuxHome' ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' '$termuxHome/farm_root.txt' && " +
+                    "chown $uid:$uid '$termuxHome/farm_root.txt' 2>/dev/null; chmod 700 '$termuxHome/farm_root.txt' 2>/dev/null; fi; " +
+                    "[ -s '${FarmPaths.currentScriptFile.absolutePath}' ] && echo SCRIPT_OK",
                 6L
             )
-            true to "Скрипт FARM-ROOT V3.03.100 установлен в ${FarmPaths.currentScriptFile.absolutePath}"
+            val ready = FarmPaths.currentScriptFile.exists() || res.stdout.contains("SCRIPT_OK")
+            if (ready) {
+                true to "Скрипт FARM-ROOT V3.03.100 установлен в ${FarmPaths.currentScriptFile.absolutePath}"
+            } else {
+                false to "Не удалось сохранить скрипт в ${FarmPaths.currentScriptFile.absolutePath} (проверьте права на память и root)"
+            }
         } catch (t: Throwable) {
             false to "Ошибка установки скрипта: ${t.message}"
         }
@@ -716,56 +765,159 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             sb.appendLine("Для установки зависимостей Termux и запуска скрипта требуются root-права.")
             return false to sb.toString().trim()
         }
-        val checkCmd = "export PATH=/data/data/com.termux/files/usr/bin:/system/bin:\$PATH; " +
-            "for d in bash curl jq timeout; do command -v \$d >/dev/null 2>&1 && echo \"OK:\$d\" || echo \"MISS:\$d\"; done"
-        val res = RootShell.exec(checkCmd, 8L)
-        sb.appendLine(res.stdout.ifEmpty { res.stderr })
 
-        val missing = res.stdout.lines().filter { it.startsWith("MISS:") }.map { it.removePrefix("MISS:") }
-        if (missing.isNotEmpty()) {
-            val pkgs = missing.map { if (it == "timeout") "coreutils" else it }.distinct().joinToString(" ")
-            sb.appendLine("Установка отсутствующих пакетов Termux: $pkgs ...")
-            val installCmd = "TUID=\$(stat -c %u /data/data/com.termux/files/usr 2>/dev/null); " +
-                "if [ -n \"\$TUID\" ] && [ -d /data/data/com.termux/files/usr ]; then " +
-                "su \$TUID -c \"PATH=/data/data/com.termux/files/usr/bin:/system/bin PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home pkg update -y && PATH=/data/data/com.termux/files/usr/bin:/system/bin PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home pkg install -y $pkgs\"; " +
-                "fi"
-            val instRes = RootShell.exec(installCmd, 60L)
-            sb.appendLine(instRes.stdout.lines().takeLast(6).joinToString("\n"))
-        }
+        val deps = ensureTermuxDependencies(autoInstall = true)
+        sb.appendLine(deps.second)
+        if (!deps.first) return false to sb.toString().trim()
 
         val script = if (FarmPaths.currentScriptFile.exists()) FarmPaths.currentScriptFile else FarmPaths.v303ScriptFile
         if (!script.exists()) {
             val (_, msg) = installOrRestoreScript()
             sb.appendLine(msg)
         }
-        val testCmd = "PATH=/data/data/com.termux/files/usr/bin:/system/bin:\$PATH HOME=/data/data/com.termux/files/home FARM_NONINTERACTIVE=1 /data/data/com.termux/files/usr/bin/bash '${FarmPaths.currentScriptFile.absolutePath}' --selftest"
-        val testRes = RootShell.exec(testCmd, 20L)
+        val bashBin = resolveBashBinary()
+        val testCmd = "env -u LD_LIBRARY_PATH PATH=$termuxPrefix/bin:/system/bin:/system/xbin:\$PATH " +
+            "HOME=$termuxHome PREFIX=$termuxPrefix TMPDIR=$termuxPrefix/tmp " +
+            "FARM_NONINTERACTIVE=1 $bashBin '${FarmPaths.currentScriptFile.absolutePath}' --selftest"
+        val testRes = RootShell.exec(testCmd, 40L)
         sb.appendLine("--- Selftest (rc=${testRes.exitCode}) ---")
         sb.appendLine(testRes.stdout.ifEmpty { testRes.stderr })
         return (testRes.exitCode == 0) to sb.toString().trim()
     }
 
-    fun startFarmScript(): Pair<Boolean, String> {
+    fun isScriptProcessAlive(): Boolean {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val hb = readText(FarmPaths.heartbeatFile).toLongOrNull() ?: 0L
+        if (hb > 0L && (nowSec - hb) in 0L..45L) return true
+        if (prefs.role != DeviceRole.FARM) return false
+        val res = RootShell.exec("pgrep -f '[f]arm_current|[f]arm_V3|[f]arm_root' >/dev/null 2>&1 && echo ALIVE", 3L)
+        return res.ok && res.stdout.contains("ALIVE")
+    }
+
+    fun syncRootBootAutostartScript() {
+        if (prefs.role != DeviceRole.FARM) return
+        val (hasRoot, _) = RootShell.checkRoot()
+        if (!hasRoot) return
+        val enabled = prefs.onboardingDone && prefs.bootAutostartEnabled
+        val delaySec = prefs.bootAutostartDelaySec.coerceIn(3, 300)
+        val pkg = context.packageName
+        val happPkg = happPackage()
+        if (!enabled) {
+            RootShell.exec("rm -f /data/adb/service.d/99-farmroot-autostart.sh 2>/dev/null || true", 4L)
+            return
+        }
+        val script = """
+            #!/system/bin/sh
+            (
+              i=0
+              while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "${'$'}i" -lt 120 ]; do
+                i=${'$'}((i + 1))
+                sleep 1
+              done
+              j=0
+              while [ ! -d /sdcard/farmvers ] && [ ! -d /storage/emulated/0/farmvers ] && [ "${'$'}j" -lt 60 ]; do
+                j=${'$'}((j + 1))
+                sleep 1
+              done
+              for p in $pkg com.termux $happPkg; do
+                dumpsys deviceidle whitelist +${'$'}p >/dev/null 2>&1 || true
+                am set-standby-bucket ${'$'}p active >/dev/null 2>&1 || true
+                cmd activity set-inactive ${'$'}p false >/dev/null 2>&1 || true
+                cmd appops set ${'$'}p RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true
+                cmd appops set ${'$'}p RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true
+                cmd appops set ${'$'}p START_FOREGROUND allow >/dev/null 2>&1 || true
+                cmd appops set ${'$'}p WAKE_LOCK allow >/dev/null 2>&1 || true
+                cmd appops set ${'$'}p BOOT_COMPLETED allow >/dev/null 2>&1 || true
+                cmd appops set ${'$'}p AUTO_START allow >/dev/null 2>&1 || true
+              done
+              sleep $delaySec
+              am start-foreground-service -n $pkg/.service.FarmForegroundService -a com.lks.farmroot.action.BOOT_AUTOSTART >/dev/null 2>&1 || \
+                am startservice -n $pkg/.service.FarmForegroundService -a com.lks.farmroot.action.BOOT_AUTOSTART >/dev/null 2>&1 || \
+                am start -n $pkg/.MainActivity >/dev/null 2>&1 || true
+            ) >/dev/null 2>&1 </dev/null &
+        """.trimIndent() + "\n"
+        val b64 = android.util.Base64.encodeToString(script.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+        val res = RootShell.exec(
+            "if [ -d /data/adb ]; then " +
+                "mkdir -p /data/adb/service.d 2>/dev/null; " +
+                "echo '$b64' | base64 -d > /data/adb/service.d/99-farmroot-autostart.sh 2>/dev/null && " +
+                "chmod 755 /data/adb/service.d/99-farmroot-autostart.sh 2>/dev/null && echo OK; " +
+                "fi",
+            5L
+        )
+        ALogger.log("BOOT-ROOT", "syncRootBootAutostartScript enabled=$enabled delay=${delaySec}s ok=${res.stdout.contains("OK")}")
+    }
+
+    fun startFarmScript(): Pair<Boolean, String> = synchronized(scriptLifecycleLock) {
+        prefs.scriptManuallyStopped = false
         if (!FarmPaths.currentScriptFile.exists()) {
             installOrRestoreScript()
         }
+        val bashBin = if (termuxReadyConfirmed) {
+            termuxBash
+        } else {
+            val resolved = resolveBashBinary()
+            if (resolved == termuxBash && termuxBashReady()) {
+                termuxReadyConfirmed = true
+                resolved
+            } else if (!termuxBashReady() && resolved == termuxBash) {
+                val initPrep = ensureTermuxDependencies(autoInstall = true)
+                if (!termuxBashReady()) return@synchronized false to initPrep.second
+                termuxReadyConfirmed = true
+                termuxBash
+            } else {
+                resolved
+            }
+        }
         val scriptPath = FarmPaths.currentScriptFile.absolutePath
         val logPath = File(FarmPaths.logsDir, "app_launch.log").absolutePath
+        val launcherPath = File(FarmPaths.stateDir, ".launch_farm_engine.sh").absolutePath
         FarmPaths.ensureDirectories()
-        val cmd = "nohup env PATH=/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin " +
-            "HOME=/data/data/com.termux/files/home FARM_NONINTERACTIVE=1 " +
-            "/data/data/com.termux/files/usr/bin/bash '$scriptPath' >'$logPath' 2>&1 </dev/null &"
-        val res = RootShell.exec(cmd, 5L)
-        return if (res.ok) {
-            true to "Скрипт запущен в фоне"
-        } else {
-            false to "Не удалось запустить скрипт (проверьте root): ${res.stderr}"
+        val uid = termuxUid()
+        val launchWrapper = buildString {
+            appendLine("#!/system/bin/sh")
+            appendLine("echo \$\$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true")
+            appendLine("echo \$\$ > /dev/cpuctl/cgroup.procs 2>/dev/null || true")
+            appendLine("echo \$\$ > /dev/cpuset/cgroup.procs 2>/dev/null || true")
+            appendLine("if [ -d '$termuxHome' ]; then")
+            appendLine("  cp -f '$scriptPath' '$termuxHome/farm_root.txt' 2>/dev/null || true")
+            appendLine("  chown $uid:$uid '$termuxHome/farm_root.txt' 2>/dev/null || true")
+            appendLine("  chmod 700 '$termuxHome/farm_root.txt' 2>/dev/null || true")
+            appendLine("fi")
+            appendLine("export PATH=$termuxPrefix/bin:/system/bin:/system/xbin")
+            appendLine("export HOME=$termuxHome")
+            appendLine("export PREFIX=$termuxPrefix")
+            appendLine("export TMPDIR=$termuxPrefix/tmp")
+            appendLine("export FARM_NONINTERACTIVE=1")
+            appendLine("unset LD_LIBRARY_PATH")
+            appendLine("if command -v setsid >/dev/null 2>&1; then")
+            appendLine("  setsid $bashBin '$scriptPath' >'$logPath' 2>&1 </dev/null &")
+            appendLine("else")
+            appendLine("  nohup $bashBin '$scriptPath' >'$logPath' 2>&1 </dev/null &")
+            appendLine("fi")
+            appendLine("SPID=\$!")
+            appendLine("echo -1000 > /proc/\$SPID/oom_score_adj 2>/dev/null || true")
         }
+        writeTextReliable(File(launcherPath), launchWrapper)
+        // Never export LD_LIBRARY_PATH=$termuxPrefix/lib globally: Termux's liblzma breaks /system/bin/app_process (uiautomator/am/cmd) on Android 15/16.
+        val cmd = "mkdir -p '$termuxHome' '$termuxPrefix/tmp' 2>/dev/null; " +
+            "chmod 755 '$launcherPath' 2>/dev/null; " +
+            "/system/bin/sh '$launcherPath' >/dev/null 2>&1 </dev/null; " +
+            "sleep 0.35; " +
+            "pgrep -f '[f]arm_current|[f]arm_V3|[f]arm_root' >/dev/null 2>&1 && echo LAUNCHED_OK || echo LAUNCHED_PENDING"
+        val res = RootShell.exec(cmd, 8L)
+        if (!res.ok) {
+            ALogger.log("CORE-START", "Failed to start script: ${res.stderr}")
+            return@synchronized false to "Не удалось запустить скрипт (проверьте root): ${res.stderr}"
+        }
+        ALogger.log("CORE-START", "Script launch result: ${res.stdout.trim()}")
+        true to "Скрипт запущен в фоне"
     }
 
-    fun stopFarmScript(): Pair<Boolean, String> {
-        val res = RootShell.exec("pkill -9 -f 'farm_current|farm_V3|farm_root' 2>/dev/null; true", 5L)
-        return res.ok to "Процесс скрипта остановлен"
+    fun stopFarmScript(): Pair<Boolean, String> = synchronized(scriptLifecycleLock) {
+        prefs.scriptManuallyStopped = true
+        val res = RootShell.exec("pkill -9 -f '[f]arm_current|[f]arm_V3|[f]arm_root' 2>/dev/null; true", 5L)
+        return@synchronized res.ok to "Процесс скрипта остановлен"
     }
 
     fun recordLocalEvent(ev: FarmEvent) {
@@ -805,20 +957,225 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     private val vpnLock = Any()
     private val vpnIfaceRegex = Regex("^(tun|ppp|wg)\\d+$")
 
+    // ------------------------------------------------------------------
+    // Termux & Happ VPN environment (ColorOS / AOSP compatible)
+    // ------------------------------------------------------------------
+    private val termuxPrefix = "/data/data/com.termux/files/usr"
+    private val termuxHome = "/data/data/com.termux/files/home"
+    private val termuxBash = "$termuxPrefix/bin/bash"
+
+    @Volatile private var termuxUidCache: String? = null
+    @Volatile private var suGroupsSupported: Boolean? = null
+    @Volatile private var happPkgCache: String? = null
+    @Volatile private var happPkgCacheAt: Long = 0L
+
+    private fun shQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    private fun termuxUid(): String {
+        termuxUidCache?.let { return it }
+        val res = RootShell.exec(
+            "stat -c %u /data/data/com.termux/files 2>/dev/null || " +
+                "stat -c %u /data/user/0/com.termux/files 2>/dev/null",
+            4L
+        )
+        val uid = res.stdout.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
+            ?: "u0_a354"
+        termuxUidCache = uid
+        return uid
+    }
+
+    private fun isTermuxInstalled(): Boolean {
+        if (PermissionHelper.isPackageInstalled(context, "com.termux")) return true
+        val res = RootShell.exec("pm list packages 2>/dev/null | grep -qx 'package:com.termux' && echo YES", 4L)
+        return res.stdout.contains("YES")
+    }
+
+    private fun termuxBashReady(): Boolean {
+        val res = RootShell.exec("[ -x '$termuxBash' ] && echo READY", 4L)
+        return res.stdout.contains("READY")
+    }
+
+    private fun resolveBashBinary(): String {
+        if (termuxBashReady()) return termuxBash
+        val res = RootShell.exec("command -v bash 2>/dev/null || true", 3L)
+        val sysBash = res.stdout.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("/") }
+        return sysBash ?: termuxBash
+    }
+
+    fun ensureTermuxInitialized(): Pair<Boolean, String> {
+        if (!isTermuxInstalled()) {
+            return false to "Termux не установлен. Установите Termux (F-Droid) и повторите."
+        }
+        if (termuxBashReady()) return true to "Termux готов"
+        ALogger.log("TERMUX", "Termux bootstrap missing — launching Termux for first-time initialization")
+        RootShell.exec(
+            "am start -n com.termux/.app.TermuxActivity >/dev/null 2>&1 || " +
+                "monkey -p com.termux -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true",
+            8L
+        )
+        val deadline = System.currentTimeMillis() + 90_000L
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(1500L)
+            } catch (_: InterruptedException) {
+                break
+            }
+            if (termuxBashReady()) {
+                try { Thread.sleep(800L) } catch (_: InterruptedException) {}
+                ALogger.log("TERMUX", "Termux bootstrap installed successfully")
+                return true to "Termux инициализирован"
+            }
+        }
+        return false to "Termux установлен, но окружение не инициализировано. Откройте Termux один раз вручную и повторите."
+    }
+
+    private fun suSupportsGroups(uid: String): Boolean {
+        suGroupsSupported?.let { return it }
+        val res = RootShell.exec("su -g $uid -G 3003 $uid -c id 2>/dev/null", 6L)
+        val ok = res.stdout.contains("3003(inet)") || res.stdout.contains("(inet)")
+        suGroupsSupported = ok
+        return ok
+    }
+
+    private fun termuxRunAsApp(command: String, timeoutSec: Long): ShellResult {
+        val uid = termuxUid()
+        if (suSupportsGroups(uid)) {
+            return RootShell.exec("su -g $uid -G 3003 $uid -c ${shQuote(command)}", timeoutSec)
+        }
+        val asUser = RootShell.exec("su $uid -c ${shQuote(command)}", timeoutSec)
+        if (asUser.ok || asUser.stdout.isNotBlank()) return asUser
+        return RootShell.exec("su -c ${shQuote(command)}", timeoutSec)
+    }
+
+    fun ensureTermuxDependencies(autoInstall: Boolean = true): Pair<Boolean, String> {
+        val init = ensureTermuxInitialized()
+        if (!init.first) return init
+
+        val required = listOf("bash", "curl", "jq", "timeout")
+        fun probe(): List<String> {
+            val res = RootShell.exec(
+                "export PATH=$termuxPrefix/bin:/system/bin:/system/xbin:\$PATH; " +
+                    "for d in bash curl jq timeout; do " +
+                    "command -v \$d >/dev/null 2>&1 && echo OK:\$d || echo MISS:\$d; done",
+                10L
+            )
+            return required.filter { dep ->
+                res.stdout.lineSequence().any { it.trim() == "MISS:$dep" }
+            }
+        }
+
+        val missing = probe()
+        if (missing.isEmpty()) return true to "Termux: bash, curl, jq, timeout готовы"
+        if (!autoInstall) {
+            return false to "Не хватает пакетов Termux: ${missing.joinToString(", ")}"
+        }
+
+        ALogger.log("TERMUX", "Installing missing Termux packages: ${missing.joinToString(" ")}")
+        val uid = termuxUid()
+        val pkgs = missing.map { if (it == "timeout") "coreutils" else it }.distinct().joinToString(" ")
+        val setupScript = """
+            #!/system/bin/sh
+            export PREFIX=$termuxPrefix
+            export HOME=$termuxHome
+            export PATH=$termuxPrefix/bin:/system/bin
+            export LD_LIBRARY_PATH=$termuxPrefix/lib
+            export TMPDIR=$termuxPrefix/tmp
+            mkdir -p "${'$'}TMPDIR" "${'$'}HOME"
+            cd "${'$'}HOME" || exit 1
+            unset LD_PRELOAD
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -y || true
+            apt-get install -y -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef $pkgs || true
+            pkg install -y $pkgs >/dev/null 2>&1 || true
+        """.trimIndent()
+        val b64 = android.util.Base64.encodeToString(
+            setupScript.toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP
+        )
+        val setupPath = "$termuxHome/.farm_termux_setup.sh"
+        RootShell.exec(
+            "echo '$b64' | base64 -d > '$setupPath' 2>/dev/null; " +
+                "chown $uid:$uid '$setupPath' 2>/dev/null; chmod 700 '$setupPath' 2>/dev/null",
+            8L
+        )
+        val run = termuxRunAsApp("sh $setupPath", 240L)
+        ALogger.log("TERMUX", "apt rc=${run.exitCode} out=${run.stdout.takeLast(160).replace("\n", " ")}")
+
+        val stillMissing = probe()
+        return if (stillMissing.isEmpty()) {
+            ALogger.log("TERMUX", "Dependencies ready")
+            true to "Зависимости Termux готовы: ${required.joinToString(", ")}"
+        } else {
+            false to "Не удалось установить: ${stillMissing.joinToString(", ")}. Проверьте интернет и повторите проверку."
+        }
+    }
+
+    fun happPackage(): String {
+        val now = System.currentTimeMillis()
+        happPkgCache?.let { if (now - happPkgCacheAt < 60_000L) return it }
+        val preferred = listOf(
+            "com.happproxy",
+            "su.happ.proxyutility",
+            "com.happ.proxyutility",
+            "com.happ.vpn",
+            "org.happ.proxy"
+        )
+        val pmFound = preferred.firstOrNull { PermissionHelper.isPackageInstalled(context, it) }
+        val found = if (pmFound != null) {
+            pmFound
+        } else {
+            val res = RootShell.exec("pm list packages 2>/dev/null | sed 's/^package://'", 6L)
+            val packages = res.stdout.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            preferred.firstOrNull { packages.contains(it) }
+                ?: packages.firstOrNull { it.contains("happ", true) || it.contains("proxyutility", true) }
+                ?: "com.happproxy"
+        }
+        happPkgCache = found
+        happPkgCacheAt = now
+        return found
+    }
+
+    private fun happActivity(pkg: String): String {
+        val res = RootShell.exec("cmd package resolve-activity --brief $pkg 2>/dev/null | tail -n1", 4L)
+        val act = res.stdout.trim()
+        return if (act.contains("/")) act else "$pkg/.feature.main.MainActivity"
+    }
+
+    fun isHappInstalled(): Boolean {
+        val now = System.currentTimeMillis()
+        cachedHappInstalled?.let { if (now - happInstalledCheckedAtMs < 60_000L) return it }
+        val preferred = listOf(
+            "com.happproxy",
+            "su.happ.proxyutility",
+            "com.happ.proxyutility",
+            "com.happ.vpn",
+            "org.happ.proxy"
+        )
+        val installed = preferred.any { PermissionHelper.isPackageInstalled(context, it) } ||
+            RootShell.exec("pm list packages 2>/dev/null | grep -qiE 'happproxy|proxyutility|happ\\.vpn|happ\\.proxy' && echo YES", 4L)
+                .stdout.contains("YES")
+        cachedHappInstalled = installed
+        happInstalledCheckedAtMs = now
+        return installed
+    }
+
     fun isHappVpnEnabled(): Boolean {
         return try {
             val v = if (FarmPaths.happVpnEnabledFile.exists()) {
                 FarmPaths.happVpnEnabledFile.readText(Charsets.UTF_8).trim()
             } else ""
-            v != "0"
+            if (v == "0") false else isHappInstalled()
         } catch (_: Throwable) {
-            true
+            false
         }
     }
 
     fun autoHealHappVpnIfNeeded(reason: String, minCooldownSec: Long = 35L): Boolean {
         if (prefs.role != DeviceRole.FARM || !prefs.onboardingDone) return false
         if (!isHappVpnEnabled()) return false
+        if (FarmForegroundService.isRecentUserScreenOff()) return false
         val paused = FarmPaths.pauseFile.exists() || FarmPaths.adminPausedFile.exists()
         if (paused) return false
         if (FarmPaths.runningLockFile.exists()) {
@@ -866,8 +1223,15 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         } catch (_: Throwable) {
         }
         if (allowRootFallback && prefs.role == DeviceRole.FARM) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastRootVpnCheckAtMs < 4_000L) {
+                return lastRootVpnActive
+            }
             val res = RootShell.exec("grep -Eq '^[[:space:]]*(tun|ppp|wg)[0-9]+:' /proc/net/dev && echo TUN_UP", 3L)
-            if (res.ok && res.stdout.contains("TUN_UP")) return true
+            val up = res.ok && res.stdout.contains("TUN_UP")
+            lastRootVpnCheckAtMs = nowMs
+            lastRootVpnActive = up
+            return up
         }
         return false
     }
@@ -929,10 +1293,23 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         return (if (checkScreenshot) isHappConfirmedOn() else isHappVpnActive(allowRootFallback = true)) == targetOn
     }
 
+    private fun isScreenInteractive(): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isInteractive ?: true
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
     private fun tapHappPowerOnce() {
+        val wakeCmd = if (!isScreenInteractive()) {
+            "input keyevent 224 >/dev/null 2>&1 || true; wm dismiss-keyguard >/dev/null 2>&1 || true; "
+        } else {
+            ""
+        }
         val cmd = buildString {
-            append("input keyevent 224 >/dev/null 2>&1 || true; ")
-            append("wm dismiss-keyguard >/dev/null 2>&1 || true; ")
+            append(wakeCmd)
             append("SZ=\$(wm size 2>/dev/null | grep -o '[0-9]*x[0-9]*' | tail -n1); ")
             append("W=\$(echo \"\$SZ\" | cut -dx -f1); H=\$(echo \"\$SZ\" | cut -dx -f2); ")
             append("[ -z \"\$W\" ] && W=1080; [ -z \"\$H\" ] && H=2400; ")
@@ -943,13 +1320,18 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     }
 
     private fun openHappApp() {
+        val pkg = happPackage()
+        val act = happActivity(pkg)
+        val wakeCmd = if (!isScreenInteractive()) {
+            "input keyevent 224 >/dev/null 2>&1 || true; wm dismiss-keyguard >/dev/null 2>&1 || true; sleep 0.5; "
+        } else {
+            ""
+        }
         RootShell.exec(
-            "input keyevent 224 >/dev/null 2>&1 || true; " +
-                "wm dismiss-keyguard >/dev/null 2>&1 || true; " +
-                "sleep 0.5; " +
-                "am start -n com.happproxy/.feature.main.MainActivity >/dev/null 2>&1 || " +
-                "monkey -p com.happproxy -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; " +
-                "sleep 2.4",
+            wakeCmd +
+                "am start -n $act >/dev/null 2>&1 || " +
+                "monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; " +
+                "sleep 2.6",
             10L
         )
     }
@@ -1032,8 +1414,9 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         }
 
         if (!finalOn) {
-            ALogger.log("HAPP", "Fallback: force-stop com.happproxy and relaunch")
-            RootShell.exec("am force-stop com.happproxy >/dev/null 2>&1 || true", 4L)
+            val pkg = happPackage()
+            ALogger.log("HAPP", "Fallback: force-stop $pkg and relaunch")
+            RootShell.exec("am force-stop $pkg >/dev/null 2>&1 || true", 4L)
             try { Thread.sleep(1200L) } catch (_: InterruptedException) {}
             openHappApp()
             if (isHappVpnActive(allowRootFallback = true)) {
@@ -1120,11 +1503,11 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             appendLine("echo \$\$ > /dev/cpuctl/cgroup.procs 2>/dev/null || true")
             appendLine("echo \$\$ > /dev/cpuset/cgroup.procs 2>/dev/null || true")
             appendLine("sleep 0.5")
-            appendLine("pkill -9 -f 'farm_current|farm_V3|farm_root' >/dev/null 2>&1 || true")
+            appendLine("pkill -9 -f '[f]arm_current|[f]arm_V3|[f]arm_root' >/dev/null 2>&1 || true")
             appendLine("am force-stop com.lks.farmroot >/dev/null 2>&1 || true")
             appendLine("sleep 2")
             appendLine("am start -n com.lks.farmroot/.MainActivity >/dev/null 2>&1 || true")
-            appendLine("nohup env PATH=/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin HOME=/data/data/com.termux/files/home FARM_NONINTERACTIVE=1 /data/data/com.termux/files/usr/bin/bash '$scriptPath' >'$logPath' 2>&1 </dev/null &")
+            appendLine("nohup env -u LD_LIBRARY_PATH PATH=$termuxPrefix/bin:/system/bin:/system/xbin HOME=$termuxHome PREFIX=$termuxPrefix TMPDIR=$termuxPrefix/tmp FARM_NONINTERACTIVE=1 ${resolveBashBinary()} '$scriptPath' >'$logPath' 2>&1 </dev/null &")
             appendLine("sleep 1")
         }
         writeTextAtomic(shFile, scriptBody)
@@ -1207,11 +1590,13 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             -1L
         }
 
-        if (prefs.role == DeviceRole.FARM && cachedRoot == null) {
+        val nowMs = System.currentTimeMillis()
+        if (prefs.role == DeviceRole.FARM && (cachedRoot == null || (cachedRoot?.first != true && nowMs - lastRootCheckAtMs > 10_000L))) {
+            lastRootCheckAtMs = nowMs
             cachedRoot = RootShell.checkRoot()
         }
         val (rootOk, rootMgr) = cachedRoot ?: (false to "Admin / Not checked")
-        val vpnNow = isHappVpnActive(allowRootFallback = false)
+        val vpnNow = isHappVpnActive(allowRootFallback = rootOk || prefs.role == DeviceRole.FARM)
         val romProf = RomOptimizer.detect()
         val localTech = RomOptimizer.collectTechInfo(
             context = context,
@@ -1225,8 +1610,16 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             includeSensitiveImei = ALogger.isEnabled
         )
 
-        val scriptVer = readText(FarmPaths.currentScriptFile).let { txt ->
-            Regex("""^FARM_VERSION="([^"]+)"""", RegexOption.MULTILINE).find(txt)?.groupValues?.getOrNull(1) ?: "V3.03.100"
+        val scriptMod = try { FarmPaths.currentScriptFile.lastModified() } catch (_: Throwable) { 0L }
+        val scriptVer = if (scriptMod > 0L && scriptMod == cachedScriptVerMod) {
+            cachedScriptVer
+        } else {
+            readText(FarmPaths.currentScriptFile).let { txt ->
+                Regex("""^FARM_VERSION="([^"]+)"""", RegexOption.MULTILINE).find(txt)?.groupValues?.getOrNull(1) ?: "V3.03.100"
+            }.also {
+                cachedScriptVerMod = scriptMod
+                cachedScriptVer = it
+            }
         }
         val stayOn = try {
             android.provider.Settings.Global.getInt(
@@ -1288,17 +1681,32 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         )
     }
 
-    fun executeActionJson(action: String, params: JSONObject): Pair<Boolean, String> = synchronized(actionLock) {
+    fun executeActionJson(action: String, params: JSONObject): Pair<Boolean, String> {
         ALogger.log("EXEC", "action=$action params=${ALogger.sanitize(params.toString())}")
-        return@synchronized when (action) {
-            "pause" -> { pauseFarm(false); true to "Ферма остановлена" }
-            "resume" -> {
-                if (prefs.role == DeviceRole.FARM && !isHappVpnActive()) {
-                    runHappVpnTaps(1, returnToApp = true)
+        // Slow blocking actions execute outside actionLock so quick bot/switch actions never stall
+        when (action) {
+            "install_script" -> return installOrRestoreScript()
+            "install_custom_script" -> return validateAndInstallCustomScript(
+                params.optString("fileName", "custom_script.txt"),
+                params.optString("content", "")
+            )
+            "install_deps" -> return checkAndInstallDependencies()
+            "start_script" -> return startFarmScript()
+            "stop_script" -> return stopFarmScript()
+            "reconnect_vpn" -> return runHappVpnTaps(2, returnToApp = true)
+            "reboot_ui" -> return rebootUiOnly()
+            "reboot_soft" -> return rebootSoft()
+            "reboot_hard" -> return rebootHard()
+        }
+        return synchronized(actionLock) {
+            when (action) {
+                "pause" -> { pauseFarm(false); true to "Ферма остановлена" }
+                "resume" -> {
+                    prefs.scriptManuallyStopped = false
+                    resumeFarm()
+                    FarmForegroundService.activeInstance?.onFarmResumedAsync()
+                    true to "Ферма запущена"
                 }
-                resumeFarm()
-                true to if (isHappVpnActive()) "Ферма и Happ VPN запущены" else "Ферма запущена"
-            }
             "run_full" -> {
                 enqueueScriptCommand("run_full")
                 true to "Запущен полный цикл"
@@ -1463,6 +1871,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             "set_boot_autostart" -> {
                 prefs.bootAutostartEnabled = params.optBoolean("enabled", true)
                 prefs.bootAutostartDelaySec = params.optInt("delaySec", 10)
+                FarmForegroundService.activeInstance?.syncBootAutostartHookAsync()
                 true to "Автозапуск системы обновлён"
             }
             "set_report_interval" -> {
@@ -1494,22 +1903,10 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
                 clearLogs(params.optString("which", "crash"))
                 true to "Логи очищены"
             }
-            "install_script" -> installOrRestoreScript()
-            "install_custom_script" -> validateAndInstallCustomScript(
-                params.optString("fileName", "custom_script.txt"),
-                params.optString("content", "")
-            )
-            "install_deps" -> checkAndInstallDependencies()
-            "start_script" -> startFarmScript()
-            "stop_script" -> stopFarmScript()
             "test_vibrate" -> {
                 enqueueScriptCommand("test_vibrate", "600")
                 true to "Вибросигнал отправлен"
             }
-            "reconnect_vpn" -> runHappVpnTaps(2, returnToApp = true)
-            "reboot_ui" -> rebootUiOnly()
-            "reboot_soft" -> rebootSoft()
-            "reboot_hard" -> rebootHard()
             "fix_stay_awake" -> {
                 val res = RootShell.exec("settings put global stay_on_while_plugged_in 0", 4L)
                 if (res.ok) true to "Режим «Не выключать экран при зарядке» отключён"
@@ -1528,6 +1925,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
                 }
             }
             else -> false to "Неизвестная команда: $action"
+        }
         }
     }
 }

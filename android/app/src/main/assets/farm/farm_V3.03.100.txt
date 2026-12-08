@@ -1,4 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
+# Avoid Termux liblzma shadowing /system/lib64 for Android tools (uiautomator/am/cmd)
+unset LD_LIBRARY_PATH 2>/dev/null || true
 # ==============================================================================
 # FARM ROOT V3.03.100 ATX (PUBLIC RELEASE)
 # ==============================================================================
@@ -158,8 +160,36 @@ APP_EVENTS_FILE="$STATE_DIR/app_events.jsonl"
 APP_ACTIVE_FILE="$STATE_DIR/app_active.txt"
 TG_BOTS_ONLY_LOG="$LOG_DIR/alogs_tg_bots.log"
 ALOGS_FLAG_FILE="$STATE_DIR/alogs_enabled.flag"
-HAPP_PKG="com.happproxy"
-HAPP_ACTIVITY="com.happproxy/.feature.main.MainActivity"
+HAPP_PKG="${HAPP_PKG:-com.happproxy}"
+HAPP_ACTIVITY="${HAPP_ACTIVITY:-com.happproxy/.feature.main.MainActivity}"
+detect_happ_package() {
+  local _p _list _act
+  _list=$(pm list packages 2>/dev/null | sed 's/^package://')
+  for _p in com.happproxy su.happ.proxyutility com.happ.proxyutility com.happ.vpn org.happ.proxy; do
+    if printf '%s\n' "$_list" | grep -qx "$_p"; then
+      HAPP_PKG="$_p"
+      _act=$(cmd package resolve-activity --brief "$_p" 2>/dev/null | tail -n1)
+      if [ -n "$_act" ] && echo "$_act" | grep -q '/'; then
+        HAPP_ACTIVITY="$_act"
+      else
+        HAPP_ACTIVITY="$_p/.feature.main.MainActivity"
+      fi
+      return 0
+    fi
+  done
+  _p=$(printf '%s\n' "$_list" | grep -Ei 'happ|proxyutility' | head -n1)
+  if [ -n "$_p" ]; then
+    HAPP_PKG="$_p"
+    _act=$(cmd package resolve-activity --brief "$_p" 2>/dev/null | tail -n1)
+    if [ -n "$_act" ] && echo "$_act" | grep -q '/'; then
+      HAPP_ACTIVITY="$_act"
+    else
+      HAPP_ACTIVITY="$_p/.feature.main.MainActivity"
+    fi
+  fi
+  return 0
+}
+detect_happ_package
 HAPP_VPN_ENABLED_FILE="$SETTINGS_DIR/happ_vpn_enabled.txt"
 VPN_LAST_RECONNECT_TS_FILE="$STATE_DIR/vpn_last_reconnect_ts.txt"
 RECOVERY_UI_CNT_FILE="$STATE_DIR/recovery_ui_count.txt"
@@ -1360,6 +1390,9 @@ is_happ_vpn_enabled() {
   local v
   v=$(cat "$HAPP_VPN_ENABLED_FILE" 2>/dev/null | tr -d ' \r\n')
   [ "$v" = "0" ] && return 1
+  if ! pm list packages 2>/dev/null | grep -qiE 'happproxy|proxyutility|happ\.vpn|happ\.proxy'; then
+    return 1
+  fi
   return 0
 }
 
@@ -1423,6 +1456,7 @@ compute_happ_tap_coords() {
 happ_vpn_smart_connect() {
   local mode="${1:-reconnect}" coords tx ty was_on=0 final_on=0
   is_happ_vpn_enabled || return 1
+  detect_happ_package
   coords=$(compute_happ_tap_coords)
   tx=$(printf '%s' "$coords" | awk '{print $1}')
   ty=$(printf '%s' "$coords" | awk '{print $2}')
@@ -1436,7 +1470,11 @@ happ_vpn_smart_connect() {
     return 0
   fi
 
-  run_as_root_sh "input keyevent 224; wm dismiss-keyguard; sleep 0.6; am start -n $HAPP_ACTIVITY || monkey -p $HAPP_PKG -c android.intent.category.LAUNCHER 1"
+  if ! is_screen_on; then
+    run_as_root_sh "input keyevent 224; wm dismiss-keyguard; sleep 0.6; am start -n $HAPP_ACTIVITY || monkey -p $HAPP_PKG -c android.intent.category.LAUNCHER 1"
+  else
+    run_as_root_sh "am start -n $HAPP_ACTIVITY || monkey -p $HAPP_PKG -c android.intent.category.LAUNCHER 1"
+  fi
   sleep 2.5
 
   # Re-check tunnel right after bringing Happ up
@@ -1481,7 +1519,11 @@ happ_vpn_smart_connect() {
   # Fallback: if Happ UI/service froze and tunnel didn't come up, force-stop Happ and relaunch cleanly
   if [ "$final_on" = "0" ]; then
     alog_tagged "HAPP-SH" "fallback: force-stop $HAPP_PKG and relaunch"
-    run_as_root_sh "am force-stop $HAPP_PKG; sleep 1.2; input keyevent 224; wm dismiss-keyguard; am start -n $HAPP_ACTIVITY || monkey -p $HAPP_PKG -c android.intent.category.LAUNCHER 1"
+    if ! is_screen_on; then
+      run_as_root_sh "am force-stop $HAPP_PKG; sleep 1.2; input keyevent 224; wm dismiss-keyguard; am start -n $HAPP_ACTIVITY || monkey -p $HAPP_PKG -c android.intent.category.LAUNCHER 1"
+    else
+      run_as_root_sh "am force-stop $HAPP_PKG; sleep 1.2; am start -n $HAPP_ACTIVITY || monkey -p $HAPP_PKG -c android.intent.category.LAUNCHER 1"
+    fi
     sleep 2.8
     if is_happ_vpn_active; then
       final_on=1
@@ -1587,11 +1629,11 @@ echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
 echo $$ > /dev/cpuctl/cgroup.procs 2>/dev/null || true
 echo $$ > /dev/cpuset/cgroup.procs 2>/dev/null || true
 sleep 0.5
-pkill -9 -f 'farm_current|farm_V3|farm_root' >/dev/null 2>&1 || true
+pkill -9 -f '[f]arm_current|[f]arm_V3|[f]arm_root' >/dev/null 2>&1 || true
 am force-stop com.lks.farmroot >/dev/null 2>&1 || true
 sleep 2
 am start -n com.lks.farmroot/.MainActivity >/dev/null 2>&1 || true
-nohup env PATH=/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin HOME=/data/data/com.termux/files/home FARM_NONINTERACTIVE=1 /data/data/com.termux/files/usr/bin/bash /sdcard/farmvers/versions/farm_current.txt >/sdcard/farmvers/database/logs/app_launch.log 2>&1 </dev/null &
+nohup env -u LD_LIBRARY_PATH PATH=/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin HOME=/data/data/com.termux/files/home PREFIX=/data/data/com.termux/files/usr TMPDIR=/data/data/com.termux/files/usr/tmp FARM_NONINTERACTIVE=1 /data/data/com.termux/files/usr/bin/bash /sdcard/farmvers/versions/farm_current.txt >/sdcard/farmvers/database/logs/app_launch.log 2>&1 </dev/null &
 sleep 1
 SOFT_SH
   chmod 755 "$RECOVERY_RELAUNCH_SH" 2>/dev/null
@@ -3587,7 +3629,7 @@ log() {
   printf -v cur_time '%(%Y-%m-%d %H:%M:%S)T' "$cur_ts" 2>/dev/null || cur_time=$(date '+%Y-%m-%d %H:%M:%S')
   log_line="${cur_time} [${tag}] ${msg}"
   printf '%s\n' "$log_line" >> "$LOG_FILE"
-  if [ -w /dev/tty ]; then
+  if [ "${FARM_NONINTERACTIVE:-0}" != "1" ] && [ -t 1 ] && [ -w /dev/tty ]; then
     printf '%s\n' "$log_line" > /dev/tty 2>/dev/null || echo "$log_line"
   else
     echo "$log_line"
@@ -3790,13 +3832,20 @@ kill_old_instances() {
 make_immortal() {
   log "🛡 PROTECT" "OOM-protection & Doze whitelist..."
   rm -f "$BAT_ROOT_TMP" 2>/dev/null
+  detect_happ_package 2>/dev/null || true
   local _imm_cmd="
-    for pkg in com.lks.farmroot com.termux com.happproxy; do
+    for pkg in com.lks.farmroot com.termux $HAPP_PKG; do
       dumpsys deviceidle whitelist +\$pkg >/dev/null 2>&1 || true
+      am set-standby-bucket \$pkg active >/dev/null 2>&1 || true
+      cmd activity set-inactive \$pkg false >/dev/null 2>&1 || true
       cmd appops set \$pkg RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true
       cmd appops set \$pkg RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true
+      cmd appops set \$pkg START_FOREGROUND allow >/dev/null 2>&1 || true
+      cmd appops set \$pkg WAKE_LOCK allow >/dev/null 2>&1 || true
+      cmd appops set \$pkg BOOT_COMPLETED allow >/dev/null 2>&1 || true
+      cmd appops set \$pkg AUTO_START allow >/dev/null 2>&1 || true
     done
-    for p in \$(pidof com.termux com.lks.farmroot 2>/dev/null); do
+    for p in \$(pidof com.termux com.lks.farmroot 2>/dev/null) \$(pgrep -f '[f]arm_current|[f]arm_V3|[f]arm_root' 2>/dev/null); do
       echo -1000 > /proc/\$p/oom_score_adj 2>/dev/null || true
     done
     echo -1000 > /proc/$$/oom_score_adj 2>/dev/null || true
@@ -5146,8 +5195,19 @@ run_self_diagnostics() {
   fi
   if touch "$STATE_DIR/diag_test" 2>/dev/null; then rm -f "$STATE_DIR/diag_test"; report="${report}$(T diag_state_writable)\n"
   else critical=1; report="${report}❌ STATE not writable\n"; fi
-  if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT_ID" ]; then report="${report}✅ TG_TOKEN & TG_CHAT_ID set\n"
-  else critical=1; report="${report}❌ E04 $(E E04 what)\n"; log_error E04 "config missing"; fi
+  local _tg_mode _tg_has_tok=0 _tg_has_cid=0
+  _tg_mode=$(cat "$TG_BOT_ENABLED_FILE" 2>/dev/null | tr -d ' \r\n')
+  [ -n "$TG_TOKEN" ] && [ "$TG_TOKEN" != "__INSERT_HERE__" ] && _tg_has_tok=1
+  [ -n "$TG_CHAT_ID" ] && [ "$TG_CHAT_ID" != "__INSERT_HERE__" ] && _tg_has_cid=1
+  if [ "$_tg_mode" = "0" ]; then
+    report="${report}ℹ️ Telegram bot disabled (app-only mode)\n"
+  elif [ "$_tg_has_tok" -eq 1 ] && [ "$_tg_has_cid" -eq 1 ]; then
+    report="${report}✅ TG_TOKEN & TG_CHAT_ID set\n"
+  elif [ "$_tg_has_tok" -eq 0 ] && [ "$_tg_has_cid" -eq 0 ]; then
+    report="${report}ℹ️ Telegram bot not configured (app-only mode)\n"
+  else
+    critical=1; report="${report}❌ E04 $(E E04 what)\n"; log_error E04 "config missing"
+  fi
   if get_queue >/dev/null 2>&1; then report="${report}✅ Queue normalized\n"
   else report="${report}⚠️ E15 $(E E15 what)\n"; log_error E15; fi
   if [ "${FARM_QUICK_SELFTEST:-0}" = "1" ]; then
@@ -5157,28 +5217,32 @@ run_self_diagnostics() {
       if is_happ_vpn_active; then report="${report}$(T diag_vpn_ok)\n"
       else report="${report}$(T diag_vpn_off)\n"; fi
     fi
-    out=$(curl -s --connect-timeout 4 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
-    if echo "$out" | grep -q '"ok":true'; then
-      report="${report}$(T diag_tg_ok)\n"
-    else
-      if [ "$mode" = "fix" ] && is_happ_vpn_enabled; then
-        log "🩺 DIAG" "Telegram API unreachable during diagnostics — triggering Happ VPN reconnect..."
-        reconnect_happ_vpn 1 >/dev/null 2>&1
-        out=$(curl -s --connect-timeout 4 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
-        if echo "$out" | grep -q '"ok":true'; then
-          report="${report}$(T diag_tg_fixed)\n"
+    if [ -n "$TG_TOKEN" ] && [ -n "$TG_CHAT_ID" ] && is_tg_bot_enabled; then
+      out=$(curl -s --connect-timeout 4 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+      if echo "$out" | grep -q '"ok":true'; then
+        report="${report}$(T diag_tg_ok)\n"
+      else
+        if [ "$mode" = "fix" ] && is_happ_vpn_enabled; then
+          log "🩺 DIAG" "Telegram API unreachable during diagnostics — triggering Happ VPN reconnect..."
+          reconnect_happ_vpn 1 >/dev/null 2>&1
+          out=$(curl -s --connect-timeout 4 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+          if echo "$out" | grep -q '"ok":true'; then
+            report="${report}$(T diag_tg_fixed)\n"
+          else
+            net_fail=1
+            report="${report}$(T diag_tg_fail) — E05\n"
+            log_error E05 "diagnostics: Telegram API unreachable after VPN reconnect"
+          fi
         else
           net_fail=1
           report="${report}$(T diag_tg_fail) — E05\n"
-          log_error E05 "diagnostics: Telegram API unreachable after VPN reconnect"
+          log_error E05 "diagnostics: Telegram API unreachable"
         fi
-      else
-        net_fail=1
-        report="${report}$(T diag_tg_fail) — E05\n"
-        log_error E05 "diagnostics: Telegram API unreachable"
       fi
+    else
+      report="${report}ℹ️ Telegram check skipped (token/chat_id not configured or bot disabled)\n"
     fi
-    if command -v timeout >/dev/null 2>&1; then out=$(timeout 6 su -c id 2>/dev/null); else out=$(su -c id 2>/dev/null); fi
+    if [ "$(id -u 2>/dev/null)" = "0" ]; then out="uid=0"; elif command -v timeout >/dev/null 2>&1; then out=$(timeout 6 su -c id 2>/dev/null); else out=$(su -c id 2>/dev/null); fi
     if echo "$out" | grep -q 'uid=0'; then report="${report}$(T diag_root_ok)\n"
     else critical=1; report="${report}$(T diag_root_no)\n"; fi
     if command -v input >/dev/null 2>&1 || [ -x /system/bin/input ]; then report="${report}$(T diag_input_ok)\n"
@@ -5237,6 +5301,7 @@ check_low_battery() {
 # ==============================================================================
 generate_macro_runner() {
   cat <<'RUNNER_HEAD' > "$MACRO_RUNNER"
+unset LD_LIBRARY_PATH 2>/dev/null || true
 export PATH=/system/bin:/system/xbin:/data/data/com.termux/files/usr/bin:$PATH
 echo "Macro started at $(date '+%Y-%m-%d %H:%M:%S')"
 REPEAT_DELAY=__REPEAT_DELAY__
@@ -5368,27 +5433,36 @@ wake_screen() {
 }
 
 dump_tg_ui() {
-  local dump="/sdcard/.farm_ui_dump.xml"
-  rm -f "$dump" 2>/dev/null
+  local dump="/sdcard/.farm_ui_dump.xml" tmp_dump="/data/local/tmp/.farm_ui_dump.xml"
+  rm -f "$dump" "$tmp_dump" 2>/dev/null
+  unset LD_LIBRARY_PATH 2>/dev/null || true
   if command -v timeout >/dev/null 2>&1; then
-    timeout 5 uiautomator dump --compressed "$dump" >/dev/null 2>&1
+    timeout 8 env -u LD_LIBRARY_PATH uiautomator dump --compressed "$dump" >/dev/null 2>&1
     if [ ! -s "$dump" ]; then
       alog_sub "TG-XML" "uiautomator --compressed empty -> pkill + full dump retry"
       pkill -f uiautomator >/dev/null 2>&1 || true
-      timeout 6 uiautomator dump "$dump" >/dev/null 2>&1
+      sleep 0.3
+      timeout 10 env -u LD_LIBRARY_PATH uiautomator dump "$dump" >/dev/null 2>&1
+    fi
+    if [ ! -s "$dump" ]; then
+      pkill -f uiautomator >/dev/null 2>&1 || true
+      sleep 0.3
+      timeout 10 env -u LD_LIBRARY_PATH uiautomator dump "$tmp_dump" >/dev/null 2>&1
+      [ -s "$tmp_dump" ] && cp -f "$tmp_dump" "$dump" 2>/dev/null
+      rm -f "$tmp_dump" 2>/dev/null
     fi
   else
-    uiautomator dump --compressed "$dump" >/dev/null 2>&1 || uiautomator dump "$dump" >/dev/null 2>&1
+    env -u LD_LIBRARY_PATH uiautomator dump --compressed "$dump" >/dev/null 2>&1 || env -u LD_LIBRARY_PATH uiautomator dump "$dump" >/dev/null 2>&1
   fi
   [ -s "$dump" ]
 }
 
-# Outputs: "<editX> <editY> <editX2> <sendX> <sendY>" (-1 if not detected)
+# Outputs: "<editX> <editY> <editX2> <sendX> <sendY> <sendX2>" (-1 if not detected)
 find_tg_ui_coords() {
   local dump="/sdcard/.farm_ui_dump.xml"
-  [ -s "$dump" ] || { echo "-1 -1 -1 -1 -1"; return 1; }
+  [ -s "$dump" ] || { echo "-1 -1 -1 -1 -1 -1"; return 1; }
   awk -F'>' '
-    BEGIN { ex=-1; ey=-1; ex1=-1; ey1=-1; ex2=-1; ey2=-1; sx=-1; sy=-1; fb_sx=-1; fb_sy=-1 }
+    BEGIN { ex=-1; ey=-1; ex1=-1; ey1=-1; ex2=-1; ey2=-1; sx=-1; sy=-1; sx2=-1; fb_sx=-1; fb_sy=-1; fb_sx2=-1 }
     {
       for (i=1; i<=NF; i++) {
         node = $i
@@ -5404,17 +5478,17 @@ find_tg_ui_coords() {
           }
           if (node ~ /clickable="true"/) {
             if (node ~ /content-desc="[^"]*(send|Send|SEND|Отправ|отправ)[^"]*"/ && node !~ /(voice|Voice|record|Record|video|Video|schedule|Schedule|голосо|Голосо|видео|Видео|отлож|Отлож|прикреп|Прикреп)/) {
-              sx=cx; sy=cy
+              sx=cx; sy=cy; sx2=x2
             } else if (ex2 > 0 && x1 >= ex2 - 24 && cy >= ey1 - 50 && cy <= ey2 + 50 && (x2 - x1) < 260 && (y2 - y1) < 260 && node !~ /(voice|Voice|record|Record|video|Video|schedule|Schedule|голосо|Голосо|видео|Видео|отлож|Отлож|прикреп|Прикреп|attach|Attach|emoji|Emoji|эмодзи|Эмодзи|Меню|меню)/) {
-              if (cx > fb_sx) { fb_sx=cx; fb_sy=cy }
+              if (cx > fb_sx) { fb_sx=cx; fb_sy=cy; fb_sx2=x2 }
             }
           }
         }
       }
     }
     END {
-      if (sx < 0 && fb_sx > 0) { sx=fb_sx; sy=fb_sy }
-      printf "%d %d %d %d %d\n", ex, ey, ex2, sx, sy
+      if (sx < 0 && fb_sx > 0) { sx=fb_sx; sy=fb_sy; sx2=fb_sx2 }
+      printf "%d %d %d %d %d %d\n", ex, ey, ex2, sx, sy, sx2
     }
   ' "$dump" 2>/dev/null
 }
@@ -5442,7 +5516,7 @@ send_command_to_bot() {
   local domain="$1" cmd_enc="$2" cmd_text="$3"
   local attempt=0 max=3 success=0 last_domain
   last_domain=$(cat "$LAST_OPENED_DOMAIN_FILE" 2>/dev/null | tr -d ' \r\n')
-  local w h tx ty coords ex ey ex2 sx sy
+  local w h tx ty coords ex ey ex2 sx sy sx2 tap_sx
   w=$(wm size 2>/dev/null | grep -o '[0-9]*x[0-9]*' | tail -n1 | cut -dx -f1); [ -z "$w" ] && w=1080
   h=$(wm size 2>/dev/null | grep -o '[0-9]*x[0-9]*' | tail -n1 | cut -dx -f2); [ -z "$h" ] && h=2400
   tx=$((w * 42 / 100)); ty=$((h - 180))
@@ -5466,7 +5540,7 @@ send_command_to_bot() {
       echo "RETRY_RU: am start fail | EN: AM_START_FAILED"; sleep 0.8; continue
     fi
     echo "$domain" > "$LAST_OPENED_DOMAIN_FILE" 2>/dev/null
-    sleep 1.9
+    sleep 2.2
     check_fg_interference "AFTER_OPEN#$attempt" "$domain"
 
     local chk_rc
@@ -5476,7 +5550,7 @@ send_command_to_bot() {
     if [ "$chk_rc" = "0" ]; then
       echo "OK_RU: текст в поле | EN: TEXT_IN_INPUT"
     else
-      sleep 1.1
+      sleep 1.4
       check_text_in_input "$cmd_text"
       chk_rc=$?
       if [ "$chk_rc" = "0" ]; then
@@ -5487,14 +5561,31 @@ send_command_to_bot() {
         ey=$(echo "$coords" | awk '{print $2}')
         [ "${ex:--1}" -gt 0 ] 2>/dev/null && tx="$ex"
         [ "${ey:--1}" -gt 0 ] 2>/dev/null && ty="$ey"
-        echo "RETRY_RU: вводим вручную ($tx,$ty) | EN: TEXT_NOT_FOUND_FALLBACK"
-        alog_sub "TG-BOT" "@$domain TEXT_FALLBACK tap=($tx,$ty) manual_input"
-        input tap "$tx" "$ty" >/dev/null 2>&1; sleep 0.45
-        local esc
-        esc=$(printf '%s' "$cmd_text" | sed 's/ /%s/g')
-        input text "$esc" >/dev/null 2>&1; sleep 0.45
-        check_text_in_input "$cmd_text"
-        if [ "$?" != "0" ]; then
+        local is_ascii=1
+        printf '%s' "$cmd_text" | LC_ALL=C grep -q '[^ -~]' && is_ascii=0
+        if [ "${ex:--1}" -le 0 ] || [ "$is_ascii" = "0" ]; then
+          # Either chat wasn't open yet on cold start or command has non-ASCII (input text only handles ASCII)
+          alog_sub "TG-BOT" "@$domain RE_RESOLVE ex=$ex ascii=$is_ascii"
+          am start -a android.intent.action.VIEW -d "tg://resolve?domain=$domain&text=$cmd_enc" "$TG_PKG" >/dev/null 2>&1
+          sleep 1.8
+          check_text_in_input "$cmd_text"
+          chk_rc=$?
+        else
+          chk_rc=1
+        fi
+        if [ "$chk_rc" != "0" ]; then
+          if [ "$is_ascii" = "1" ]; then
+            echo "RETRY_RU: вводим вручную ($tx,$ty) | EN: TEXT_NOT_FOUND_FALLBACK"
+            alog_sub "TG-BOT" "@$domain TEXT_FALLBACK tap=($tx,$ty) manual_input"
+            input tap "$tx" "$ty" >/dev/null 2>&1; sleep 0.45
+            local esc
+            esc=$(printf '%s' "$cmd_text" | sed 's/ /%s/g')
+            input text "$esc" >/dev/null 2>&1; sleep 0.45
+            check_text_in_input "$cmd_text"
+            chk_rc=$?
+          fi
+        fi
+        if [ "$chk_rc" != "0" ]; then
           analyze_tg_xml_for_alog "INSERT_FAIL#$attempt" "$domain" "$cmd_text"
           log_tg_bot_only "@$domain INSERT_FAILED attempt=$attempt"
           echo "RETRY_RU: вставка fail | EN: TEXT_INSERT_RETRY"; sleep 0.5; continue
@@ -5503,38 +5594,56 @@ send_command_to_bot() {
       fi
     fi
 
-    # Refresh coordinates now that text IS confirmed in EditText (Send button is now rendered instead of Mic!)
+    # Refresh coordinates now that text IS confirmed in EditText (Send button is rendered instead of Mic)
     coords=$(find_tg_ui_coords)
     ex=$(echo "$coords" | awk '{print $1}')
     ey=$(echo "$coords" | awk '{print $2}')
     ex2=$(echo "$coords" | awk '{print $3}')
     sx=$(echo "$coords" | awk '{print $4}')
     sy=$(echo "$coords" | awk '{print $5}')
+    sx2=$(echo "$coords" | awk '{print $6}')
     [ "${ex:--1}" -gt 0 ] 2>/dev/null && tx="$ex"
     [ "${ey:--1}" -gt 0 ] 2>/dev/null && ty="$ey"
-    alog_sub "TG-XML" "@$domain coords edit=($ex,$ey right=$ex2) sendBtn=($sx,$sy)"
+    # Telegram Send container bounds often overlap EditText's right edge; tap the right edge of Send cleanly.
+    tap_sx="$sx"
+    if [ "${sx2:--1}" -gt 0 ] 2>/dev/null; then
+      tap_sx=$((sx2 - 36))
+      if [ "${ex2:--1}" -gt 0 ] 2>/dev/null && [ "$tap_sx" -le "$ex2" ]; then tap_sx=$((ex2 + 28)); fi
+      [ "$tap_sx" -ge "$((w - 16))" ] && tap_sx=$((w - 40))
+      [ "$tap_sx" -lt 0 ] && tap_sx="$sx"
+    fi
+    alog_sub "TG-XML" "@$domain coords edit=($ex,$ey right=$ex2) sendBtn=($sx,$sy right=$sx2) tap=($tap_sx,$sy)"
 
     local last_method="NONE"
-    # Stage 1: Physical tap on exact parsed Send button (if detected)
-    if [ "${sx:--1}" -gt 0 ] 2>/dev/null && [ "${sy:--1}" -gt 0 ] 2>/dev/null; then
-      echo "SEND_TAP: physical Send button ($sx,$sy)"
+    # Stage 1: Physical tap on right edge of Send button (avoids overlapping EditText)
+    if [ "${tap_sx:--1}" -gt 0 ] 2>/dev/null && [ "${sy:--1}" -gt 0 ] 2>/dev/null; then
+      echo "SEND_TAP: physical Send button ($tap_sx,$sy)"
       last_method="TAP_SEND"
-      log_tg_bot_only "@$domain TAP_SEND($sx,$sy)"
-      input tap "$sx" "$sy" >/dev/null 2>&1
-      sleep 0.55
+      log_tg_bot_only "@$domain TAP_SEND($tap_sx,$sy)"
+      input tap "$tap_sx" "$sy" >/dev/null 2>&1
+      sleep 0.6
       check_text_in_input "$cmd_text"
       chk_rc=$?
     else
       chk_rc=0
     fi
 
-    # Stage 2: Focus exact EditText center + Enter (66) + NumpadEnter (160)
+    # Stage 2: Re-read coords (keyboard shift) + Focus exact EditText center + Enter (66) + NumpadEnter (160)
     if [ "$chk_rc" = "0" ]; then
+      coords=$(find_tg_ui_coords)
+      ex=$(echo "$coords" | awk '{print $1}'); ey=$(echo "$coords" | awk '{print $2}'); ex2=$(echo "$coords" | awk '{print $3}'); sx=$(echo "$coords" | awk '{print $4}'); sy=$(echo "$coords" | awk '{print $5}'); sx2=$(echo "$coords" | awk '{print $6}')
+      [ "${ex:--1}" -gt 0 ] 2>/dev/null && tx="$ex"
+      [ "${ey:--1}" -gt 0 ] 2>/dev/null && ty="$ey"
+      if [ "${sx2:--1}" -gt 0 ] 2>/dev/null; then
+        tap_sx=$((sx2 - 36))
+        if [ "${ex2:--1}" -gt 0 ] 2>/dev/null && [ "$tap_sx" -le "$ex2" ]; then tap_sx=$((ex2 + 28)); fi
+        [ "$tap_sx" -ge "$((w - 16))" ] && tap_sx=$((w - 40))
+      fi
       echo "SEND_ENTER: focus ($tx,$ty) + keyevent 66/160"
       last_method="KEYEVENT_66"
       log_tg_bot_only "@$domain KEYEVENT_66($tx,$ty)"
       input tap "$tx" "$ty" >/dev/null 2>&1
-      sleep 0.3
+      sleep 0.35
       input keyevent 66 >/dev/null 2>&1
       sleep 0.2
       input keyevent 160 >/dev/null 2>&1
@@ -5543,17 +5652,27 @@ send_command_to_bot() {
       chk_rc=$?
     fi
 
-    # Stage 3: Retry Enter + right-edge Send icon geometric fallback on exact EditText Y
+    # Stage 3: Fresh dump after keyboard shift + tap right-edge Send icon, then Enter fallback
     if [ "$chk_rc" = "0" ]; then
       local fb_sx fb_sy
-      fb_sx=$((w - 68)); fb_sy="$ty"
-      [ "${ex2:--1}" -gt 0 ] 2>/dev/null && [ $((ex2 + 60)) -lt "$w" ] && fb_sx=$((ex2 + 52))
-      echo "RETRY_RU: текст остался, пробуем Enter + кнопку справа ($fb_sx,$fb_sy) | EN: SEND_FALLBACK"
+      coords=$(find_tg_ui_coords)
+      ex=$(echo "$coords" | awk '{print $1}'); ey=$(echo "$coords" | awk '{print $2}'); ex2=$(echo "$coords" | awk '{print $3}'); sx=$(echo "$coords" | awk '{print $4}'); sy=$(echo "$coords" | awk '{print $5}'); sx2=$(echo "$coords" | awk '{print $6}')
+      [ "${ex:--1}" -gt 0 ] 2>/dev/null && tx="$ex"
+      [ "${ey:--1}" -gt 0 ] 2>/dev/null && ty="$ey"
+      if [ "${sx2:--1}" -gt 0 ] 2>/dev/null; then
+        tap_sx=$((sx2 - 36))
+        if [ "${ex2:--1}" -gt 0 ] 2>/dev/null && [ "$tap_sx" -le "$ex2" ]; then tap_sx=$((ex2 + 28)); fi
+        [ "$tap_sx" -ge "$((w - 16))" ] && tap_sx=$((w - 40))
+      fi
+      fb_sx="$tap_sx"; fb_sy="$sy"
+      [ "${fb_sx:--1}" -le 0 ] 2>/dev/null && fb_sx=$((w - 68))
+      [ "${fb_sy:--1}" -le 0 ] 2>/dev/null && fb_sy="$ty"
+      echo "RETRY_RU: текст остался, пробуем кнопку справа ($fb_sx,$fb_sy) + Enter | EN: SEND_FALLBACK"
       last_method="FALLBACK_SEND"
       log_tg_bot_only "@$domain FALLBACK_SEND($fb_sx,$fb_sy)"
-      input tap "$tx" "$ty" >/dev/null 2>&1; sleep 0.25
+      input tap "$fb_sx" "$fb_sy" >/dev/null 2>&1; sleep 0.35
       input keyevent 66 >/dev/null 2>&1; sleep 0.3
-      input tap "$fb_sx" "$fb_sy" >/dev/null 2>&1; sleep 0.5
+      input keyevent 160 >/dev/null 2>&1; sleep 0.45
       check_text_in_input "$cmd_text"
       chk_rc=$?
     fi
@@ -5599,7 +5718,14 @@ send_command_to_bot() {
   return 0
 }
 
-TG_PKG=$(pm list packages 2>/dev/null | grep -i telegram | grep -v webview | head -n 1 | cut -d: -f2 | tr -d '\r' | tr -d ' ')
+_tg_pkgs=$(pm list packages 2>/dev/null | sed 's/^package://')
+TG_PKG=""
+for _tp in org.telegram.messenger org.telegram.messenger.web org.thunderdog.challegram; do
+  if printf '%s\n' "$_tg_pkgs" | grep -qx "$_tp"; then
+    TG_PKG="$_tp"; break
+  fi
+done
+[ -z "$TG_PKG" ] && TG_PKG=$(printf '%s\n' "$_tg_pkgs" | grep -i telegram | grep -v webview | head -n 1)
 [ -z "$TG_PKG" ] && TG_PKG="org.telegram.messenger"
 echo "Telegram package: $TG_PKG"
 RUNNER_HEAD
@@ -5886,8 +6012,17 @@ execute_macro() {
   schedule_auto_screen_off
   if [ -n "$failed_bots" ]; then
     log "✅ MACRO" "Done. Failed:$failed_bots"
-    reconnect_happ_vpn 0 || true
-    escalate_error_reboot "CMD" "E10" "сбой отправки:$failed_bots"
+    if is_happ_vpn_enabled && ! is_happ_vpn_active; then
+      reconnect_happ_vpn 0 || true
+      escalate_error_reboot "CMD" "E10" "сбой отправки:$failed_bots"
+    elif is_tg_bot_enabled && [ -n "$TG_TOKEN" ] && ! check_telegram_connection; then
+      reconnect_happ_vpn 0 || true
+      escalate_error_reboot "CMD" "E10" "сбой отправки:$failed_bots"
+    else
+      log "⚠️ SEND" "Command send failed while VPN/net healthy; skipping pointless phone reboot: $failed_bots"
+      run_as_root_sh "am force-stop org.telegram.messenger; am force-stop org.telegram.messenger.web"
+      emit_app_event "MEDIUM" "E10" "Сбой отправки команды" "VPN в норме, повтор через 5 мин: $failed_bots"
+    fi
     return 2
   else
     log "✅ MACRO" "Done."

@@ -25,7 +25,7 @@ object RootShell {
     )
 
     @Volatile
-    private var supportsMountMaster: Boolean? = null
+    private var mountMasterFlag: String? = null
 
     private fun resolveSuBinary(): String {
         for (p in suCandidates) {
@@ -76,12 +76,23 @@ object RootShell {
     fun exec(command: String, timeoutSec: Long = 8L): ShellResult {
         val t0 = System.currentTimeMillis()
         val suBin = resolveSuBinary()
-        if (supportsMountMaster == null) {
-            val probe = runRawSu(listOf(suBin, "-mm", "-c", "id"), 4L)
-            supportsMountMaster = probe.ok && probe.stdout.contains("uid=0")
+        val flag = mountMasterFlag ?: run {
+            val probeMm = runRawSu(listOf(suBin, "-mm", "-c", "id"), 4L)
+            if (probeMm.ok && probeMm.stdout.contains("uid=0")) {
+                mountMasterFlag = "-mm"
+                "-mm"
+            } else {
+                val probeM = runRawSu(listOf(suBin, "-M", "-c", "id"), 4L)
+                if (probeM.ok && probeM.stdout.contains("uid=0")) {
+                    mountMasterFlag = "-M"
+                    "-M"
+                } else {
+                    ""
+                }
+            }
         }
-        val res = if (supportsMountMaster == true) {
-            runRawSu(listOf(suBin, "-mm", "-c", command), timeoutSec)
+        val res = if (flag.isNotEmpty()) {
+            runRawSu(listOf(suBin, flag, "-c", command), timeoutSec)
         } else {
             // Fallback: if nsenter is available (KernelSU/SukiSU/APatch), enter init mount namespace
             val wrapped = "if [ ! -d /data/data/com.termux/files ] && command -v nsenter >/dev/null 2>&1; then " +
@@ -97,6 +108,7 @@ object RootShell {
     }
 
     fun checkRoot(): Pair<Boolean, String> {
+        mountMasterFlag = null
         val res = exec(
             "id && (" +
                 "[ -d /data/adb/ksu ] && echo MGR:KSU; " +

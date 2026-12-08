@@ -67,7 +67,16 @@ object FarmRuntimeBus {
     private val _popups = MutableSharedFlow<PopupMessage>(extraBufferCapacity = 32)
     val popups = _popups.asSharedFlow()
 
-    fun publishSnapshotIfChanged(snap: FarmSnapshot): Boolean {
+    private val mutationSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun currentMutationSeq(): Long = mutationSeq.get()
+
+    fun beginOptimisticMutation(): Long = mutationSeq.incrementAndGet()
+
+    fun publishSnapshotIfChanged(snap: FarmSnapshot, expectedSeq: Long = -1L): Boolean {
+        if (expectedSeq >= 0L && mutationSeq.get() != expectedSeq) {
+            return false
+        }
         val cur = snapshot.value
         if (cur.copy(timestampMs = snap.timestampMs) == snap) {
             return false

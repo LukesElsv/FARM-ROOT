@@ -18,7 +18,7 @@ object NotificationHelper {
     const val CH_HIGH = "farm_high"
     const val CH_MEDIUM = "farm_medium"
     const val CH_INFO = "farm_info_v2"
-    const val CH_SERVICE = "farm_service"
+    const val CH_SERVICE = "farm_service_v2"
 
     const val NOTIF_ID_SERVICE = 1001
     const val NOTIF_ID_ADMIN_DISCONNECT = 1002
@@ -82,7 +82,7 @@ object NotificationHelper {
             "⚙️ Background link service",
             "Постоянное уведомление активного сервера/клиента FARM-ROOT",
             "Persistent notification for active FARM-ROOT transport service",
-            NotificationManager.IMPORTANCE_MIN,
+            NotificationManager.IMPORTANCE_LOW,
             null,
             Color.parseColor("#607D8B")
         )
@@ -94,6 +94,9 @@ object NotificationHelper {
         try {
             if (nm.getNotificationChannel("farm_info") != null) {
                 nm.deleteNotificationChannel("farm_info")
+            }
+            if (nm.getNotificationChannel("farm_service") != null) {
+                nm.deleteNotificationChannel("farm_service")
             }
         } catch (_: Throwable) {
         }
@@ -204,7 +207,7 @@ object NotificationHelper {
             .setContentIntent(pi)
             .setOngoing(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
 

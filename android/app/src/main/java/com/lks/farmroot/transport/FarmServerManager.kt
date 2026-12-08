@@ -355,9 +355,10 @@ class FarmServerManager(
         NotificationHelper.clearPinnedAdminDisconnect(context)
     }
 
-    fun broadcastSnapshot(force: Boolean = false) {
-        val snap = storage.buildSnapshot(adminDisconnected, getLocalIpAddress(), Protocol.DEFAULT_TCP_PORT)
-        val localChanged = FarmRuntimeBus.publishSnapshotIfChanged(snap)
+    fun broadcastSnapshot(force: Boolean = false, prebuilt: FarmSnapshot? = null) {
+        val seqBefore = FarmRuntimeBus.currentMutationSeq()
+        val snap = prebuilt ?: storage.buildSnapshot(adminDisconnected, getLocalIpAddress(), Protocol.DEFAULT_TCP_PORT)
+        val localChanged = if (prebuilt != null) false else FarmRuntimeBus.publishSnapshotIfChanged(snap, expectedSeq = seqBefore)
         val authClients = clients.filter { it.authenticated }
         if (authClients.isEmpty()) return
         val nowMs = System.currentTimeMillis()

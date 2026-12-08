@@ -324,8 +324,8 @@ fun OnboardingScreen(
                                             fontSize = 15.sp
                                         )
                                         Text(
-                                            text = if (isEn) "Admin mode does not require superuser privileges and works on stock ColorOS, HyperOS, OriginOS, XOS, HiOS, and AOSP."
-                                            else "Управляющее устройство работает без root-прав на стоковых ColorOS, HyperOS, OriginOS, XOS, HiOS и AOSP.",
+                                            text = if (isEn) "Admin mode does not require superuser privileges and works on stock ColorOS, OriginOS, XOS, HiOS, and AOSP."
+                                            else "Управляющее устройство работает без root-прав на стоковых ColorOS, OriginOS, XOS, HiOS и AOSP.",
                                             color = theme.muted,
                                             fontSize = 12.5.sp
                                         )
@@ -347,6 +347,7 @@ fun OnboardingScreen(
                                 theme = theme,
                                 isEn = isEn,
                                 initiallyExpanded = true,
+                                onGrantViaRoot = if (chosenRole == DeviceRole.FARM) ({ vm.grantAllPermissionsViaRoot() }) else null,
                                 onRefresh = { vm.refreshLocalPermissionsAndChannels() }
                             )
                         }

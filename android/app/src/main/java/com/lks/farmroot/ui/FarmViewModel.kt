@@ -165,6 +165,30 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
         _channelStates.value = NotificationHelper.readChannelStates(appCtx, prefs)
     }
 
+    fun grantAllPermissionsViaRoot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val isEn = prefs.language == AppLanguage.EN
+            _busyText.value = if (isEn) "Granting permissions via Root..." else "Выдача прав через Root..."
+            val (ok, msg) = PermissionHelper.grantAllPermissionsViaRoot(appCtx, storage.happPackage())
+            refreshLocalPermissionsAndChannels()
+            if (ok && prefs.onboardingDone && prefs.role != DeviceRole.UNSET) {
+                FarmForegroundService.start(appCtx)
+            }
+            if (prefs.role == DeviceRole.FARM) {
+                val ip = FarmServerManager.getLocalIpAddress()
+                FarmRuntimeBus.snapshot.value = storage.buildSnapshot(false, ip, 30310)
+            }
+            _busyText.value = null
+            showLocalPopup(
+                if (ok) Severity.INFO else Severity.HIGH,
+                "PERMS",
+                if (ok) (if (isEn) "Permissions Granted" else "Права выданы") else (if (isEn) "Root Unavailable" else "Root недоступен"),
+                msg
+            )
+            haptics.play(if (ok) HapticPattern.SUCCESS else HapticPattern.ERROR)
+        }
+    }
+
     fun checkRootForSetup() {
         viewModelScope.launch(Dispatchers.IO) {
             _busyText.value = "Проверка root-прав..."
@@ -378,11 +402,17 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setRoleAndRestartService(role: DeviceRole) {
+        val roleChanged = prefs.role != role && prefs.role != DeviceRole.UNSET
         prefs.role = role
+        if (roleChanged) {
+            prefs.onboardingDone = false
+        }
         syncUiSettings()
         refreshLocalPermissionsAndChannels()
         if (prefs.onboardingDone) {
             FarmForegroundService.start(appCtx)
+            FarmForegroundService.activeInstance?.ensureRoleMode()
+        } else {
             FarmForegroundService.activeInstance?.ensureRoleMode()
         }
     }
@@ -405,9 +435,17 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
         prefs.btDeviceName = btName
         prefs.onboardingDone = true
         syncUiSettings()
-        FarmForegroundService.start(appCtx)
-        FarmForegroundService.activeInstance?.ensureRoleMode()
-        if (role == DeviceRole.ADMIN) {
+        if (role == DeviceRole.FARM) {
+            viewModelScope.launch(Dispatchers.IO) {
+                PermissionHelper.grantAllPermissionsViaRoot(appCtx, storage.happPackage())
+                storage.syncRootBootAutostartScript()
+                refreshLocalPermissionsAndChannels()
+                FarmForegroundService.start(appCtx)
+                FarmForegroundService.activeInstance?.ensureRoleMode()
+            }
+        } else {
+            FarmForegroundService.start(appCtx)
+            FarmForegroundService.activeInstance?.ensureRoleMode()
             FarmForegroundService.start(appCtx, FarmForegroundService.ACTION_RECONNECT_ADMIN)
         }
         haptics.play(HapticPattern.SUCCESS)
@@ -594,7 +632,108 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
         ALogger.log("UI-NAV", event)
     }
 
+    private fun applyOptimisticAction(action: String, params: JSONObject) {
+        val cur = FarmRuntimeBus.snapshot.value
+        val nowSec = System.currentTimeMillis() / 1000L
+        val next: FarmSnapshot? = when (action) {
+            "toggle_bot" -> {
+                val id = params.optString("botId")
+                cur.copy(bots = cur.bots.map { if (it.id == id) it.copy(enabled = !it.enabled) else it })
+            }
+            "toggle_upgradeable" -> {
+                val id = params.optString("botId")
+                cur.copy(bots = cur.bots.map { if (it.id == id) it.copy(upgradeable = !it.upgradeable) else it })
+            }
+            "move_queue" -> {
+                val id = params.optString("botId")
+                val up = params.optBoolean("up", true)
+                val botsList = cur.bots.toMutableList()
+                val idx = botsList.indexOfFirst { it.id == id }
+                if (idx >= 0) {
+                    if (up && idx > 0) {
+                        val tmp = botsList[idx - 1]; botsList[idx - 1] = botsList[idx]; botsList[idx] = tmp
+                    } else if (!up && idx < botsList.size - 1) {
+                        val tmp = botsList[idx + 1]; botsList[idx + 1] = botsList[idx]; botsList[idx] = tmp
+                    }
+                    cur.copy(bots = botsList, queueOrder = botsList.map { it.id })
+                } else null
+            }
+            "delete_bot" -> {
+                val id = params.optString("botId")
+                cur.copy(
+                    bots = cur.bots.filterNot { it.id == id },
+                    queueOrder = cur.queueOrder.filterNot { it == id }
+                )
+            }
+            "pause" -> cur.copy(paused = true)
+            "resume" -> cur.copy(paused = false, adminDisconnected = false)
+            "set_quiet" -> {
+                val en = params.optBoolean("enabled", cur.quietMode.enabled)
+                val st = params.optString("start", cur.quietMode.startHhMm)
+                val ed = params.optString("end", cur.quietMode.endHhMm)
+                cur.copy(quietMode = cur.quietMode.copy(enabled = en, startHhMm = st, endHhMm = ed))
+            }
+            "set_notify_tg" -> cur.copy(notifyTelegramEnabled = params.optBoolean("enabled", cur.notifyTelegramEnabled))
+            "set_telegram_enabled" -> cur.copy(tgBotEnabled = params.optBoolean("enabled", cur.tgBotEnabled))
+            "set_autostart" -> cur.copy(
+                autostartEnabled = params.optBoolean("enabled", cur.autostartEnabled),
+                autostartIntervalSec = params.optLong("intervalSec", cur.autostartIntervalSec).coerceAtLeast(60L)
+            )
+            "set_screen_sleep" -> cur.copy(
+                screenOffEnabled = params.optBoolean("enabled", cur.screenOffEnabled),
+                screenOffDelaySec = params.optInt("delaySec", cur.screenOffDelaySec).coerceIn(1, 3600)
+            )
+            "set_boot_autostart" -> {
+                val en = params.optBoolean("enabled", prefs.bootAutostartEnabled)
+                val d = params.optInt("delaySec", prefs.bootAutostartDelaySec).coerceIn(3, 300)
+                prefs.bootAutostartEnabled = en
+                prefs.bootAutostartDelaySec = d
+                syncUiSettings()
+                cur.copy(bootAutostartEnabled = en, bootAutostartDelaySec = d)
+            }
+            "delay_bot" -> {
+                val id = params.optString("botId")
+                val batchId = params.optString("batchId").trim()
+                val sec = if (params.has("seconds")) params.optLong("seconds", 1800L)
+                else params.optLong("minutes", 30L) * 60L
+                val safeSec = sec.coerceAtLeast(60L)
+                val addMode = params.optString("mode") == "add"
+                cur.copy(bots = cur.bots.map { bot ->
+                    if (bot.id != id) bot
+                    else bot.copy(batches = bot.batches.map { b ->
+                        if (batchId.isNotEmpty() && b.id != batchId) b
+                        else b.copy(nextTargetEpoch = if (addMode) maxOf(nowSec, b.nextTargetEpoch) + safeSec else nowSec + safeSec)
+                    })
+                })
+            }
+            "reset_bot" -> {
+                val id = params.optString("botId")
+                cur.copy(bots = cur.bots.map { bot ->
+                    if (bot.id != id) bot
+                    else bot.copy(batches = bot.batches.map { b ->
+                        val tgt = if (b.type == "time") FarmScheduleFormat.nextTimeOccurrenceEpoch(b.timeHhMm, nowSec)
+                        else nowSec + b.intervalSec
+                        b.copy(nextTargetEpoch = tgt)
+                    })
+                })
+            }
+            "reset_all" -> cur.copy(bots = cur.bots.map { bot ->
+                bot.copy(batches = bot.batches.map { b ->
+                    val tgt = if (b.type == "time") FarmScheduleFormat.nextTimeOccurrenceEpoch(b.timeHhMm, nowSec)
+                    else nowSec + b.intervalSec
+                    b.copy(nextTargetEpoch = tgt)
+                })
+            })
+            else -> null
+        }
+        if (next != null) {
+            FarmRuntimeBus.beginOptimisticMutation()
+            FarmRuntimeBus.snapshot.value = next.copy(timestampMs = System.currentTimeMillis())
+        }
+    }
+
     fun sendAction(action: String, params: JSONObject = JSONObject(), busyLabel: String? = null, silent: Boolean = false) {
+        applyOptimisticAction(action, params)
         viewModelScope.launch(Dispatchers.IO) {
             if (busyLabel != null) _busyText.value = busyLabel
             val paramText = ALogger.sanitize(params.toString())
@@ -619,11 +758,6 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
             }
             ALogger.log("UI-ACT-RES", "action=$action ok=$ok msg=$msg")
             if (busyLabel != null) _busyText.value = null
-            if (action == "set_boot_autostart") {
-                prefs.bootAutostartEnabled = params.optBoolean("enabled", prefs.bootAutostartEnabled)
-                prefs.bootAutostartDelaySec = params.optInt("delaySec", prefs.bootAutostartDelaySec)
-                syncUiSettings()
-            }
             if (!silent) {
                 showLocalPopup(
                     if (ok) Severity.INFO else Severity.MEDIUM,

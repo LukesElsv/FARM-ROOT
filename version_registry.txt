@@ -2,14 +2,13 @@
 # Index statuses strictly use English values: Present | Absent
 
 [V3.03.100]
-Date: 2026-12-03
-Build-Index: NABL4
-Build-Status: Success
-Summary: Native Android (Farm/Admin) + Windows PC Admin client (Compose Desktop + Native Bluetooth DLL), offline IPC, persistent Trusted Admins, Happ VPN auto-recovery, independent Farm operation. Prior build attempts were not tracked automatically; developer estimate = 4 large builds (NABL4). User-approved RS performance optimization.
+Date: 2026-12-08
+Build-Index: NABL9
+Build-Status: Pending user verification
+Summary: Fixed 5 critical issues on top of NABL8: (1) Power-button / screen-off safety: replaced deprecated SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP with PARTIAL_WAKE_LOCK in VersionSyncManager, restricted FLAG_KEEP_SCREEN_ON to active byte transfers, gated Happ VPN auto-heal & keyevent 224 against manual ACTION_SCREEN_OFF cooldown and missing Happ packages; (2) Reliable Boot Autostart: added DirectBoot-safe AppPrefs, LOCKED_BOOT_COMPLETED + USER_UNLOCKED + AlarmManager/root fallback in BootAutostartReceiver, and /data/adb/service.d/99-farmroot-autostart.sh root boot hook; (3) Anti-sleep / anti-kill armor: added SPECIAL_USE FGS type, IMPORTANCE_LOW service notification channel, WifiLock, 5-minute keep-alive applying standby-bucket active / set-inactive false / BOOT_COMPLETED+AUTO_START appops / oom_score_adj -1000, and ServiceWatchdogReceiver + onTaskRemoved revival; (4) Instant UI responsiveness: synchronous optimistic UI updates in FarmViewModel with mutation sequence guard, cached RomProfile (eliminated repeated getprop spawns), cached versions/scriptVer/root-tun checks, single snapshot build per action, non-blocking resume, and snappy 110ms DcsSwitch animations; (5) Automatic script launch: startFarmMode and resume now automatically launch the cgroup-detached script immediately without requiring separate manual launch, bumped versionCode 303111 -> 303112.
 Indexes:
   LS: Absent
   RS: Present
   ADM: Absent
   A: Absent
   NABL: Present
-

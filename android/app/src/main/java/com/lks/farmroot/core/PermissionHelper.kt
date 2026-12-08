@@ -48,6 +48,8 @@ object PermissionHelper {
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
                 PackageManager.PERMISSION_GRANTED &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) ==
                 PackageManager.PERMISSION_GRANTED
         } else {
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -169,7 +171,7 @@ object PermissionHelper {
                     key = "oem_autostart",
                     titleRu = "Автозапуск и замок в системе (OEM)",
                     titleEn = "OEM Autostart & Background Lock",
-                    descRu = "Открывает настройки автозапуска ColorOS / HyperOS / OriginOS / XOS",
+                    descRu = "Открывает настройки автозапуска ColorOS / MIUI / OriginOS / XOS",
                     descEn = "Opens ROM autostart settings for background stability",
                     granted = true,
                     requiredForRole = false,
@@ -276,6 +278,81 @@ object PermissionHelper {
         } catch (_: Throwable) {
             RomOptimizer.openAppDetailsSettings(context)
         }
+    }
+
+    /**
+     * Grants runtime permissions, appops (MANAGE_EXTERNAL_STORAGE, REQUEST_INSTALL_PACKAGES,
+     * restricted settings, background execution), and Doze whitelist entries via root.
+     * Essential on ColorOS 15/16 where sideloaded apps are locked down by default, while remaining
+     * safe and idempotent on AOSP/ColorOS/Magisk.
+     */
+    fun grantAllPermissionsViaRoot(context: Context, happPackage: String = ""): Pair<Boolean, String> {
+        val (hasRoot, mgr) = RootShell.checkRoot()
+        if (!hasRoot) {
+            return false to "Root-права недоступны"
+        }
+        val pkg = context.packageName
+        val happPkg = happPackage.ifBlank {
+            listOf("com.happproxy", "su.happ.proxyutility", "com.happ.proxyutility", "com.happ.vpn", "org.happ.proxy")
+                .firstOrNull { isPackageInstalled(context, it) }
+                ?: "com.happproxy"
+        }
+        val runtimePerms = listOf(
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.BLUETOOTH_CONNECT",
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.BLUETOOTH_ADVERTISE",
+            "android.permission.ACCESS_FINE_LOCATION",
+            "android.permission.ACCESS_COARSE_LOCATION",
+            "android.permission.READ_EXTERNAL_STORAGE",
+            "android.permission.WRITE_EXTERNAL_STORAGE"
+        )
+        val cmd = buildString {
+            for (p in runtimePerms) {
+                append("pm grant $pkg $p >/dev/null 2>&1 || true; ")
+            }
+            for (op in listOf(
+                "MANAGE_EXTERNAL_STORAGE",
+                "REQUEST_INSTALL_PACKAGES",
+                "ACCESS_RESTRICTED_SETTINGS",
+                "POST_NOTIFICATION",
+                "BLUETOOTH_CONNECT",
+                "BLUETOOTH_SCAN",
+                "BLUETOOTH_ADVERTISE",
+                "RUN_IN_BACKGROUND",
+                "RUN_ANY_IN_BACKGROUND",
+                "START_FOREGROUND",
+                "WAKE_LOCK",
+                "BOOT_COMPLETED",
+                "AUTO_START"
+            )) {
+                append("cmd appops set $pkg $op allow >/dev/null 2>&1 || true; ")
+            }
+            append("for p in $pkg com.termux $happPkg; do ")
+            append("dumpsys deviceidle whitelist +\$p >/dev/null 2>&1 || true; ")
+            append("am set-standby-bucket \$p active >/dev/null 2>&1 || true; ")
+            append("cmd activity set-inactive \$p false >/dev/null 2>&1 || true; ")
+            append("cmd appops set \$p RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+            append("cmd appops set \$p RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; ")
+            append("cmd appops set \$p START_FOREGROUND allow >/dev/null 2>&1 || true; ")
+            append("cmd appops set \$p WAKE_LOCK allow >/dev/null 2>&1 || true; ")
+            append("cmd appops set \$p BOOT_COMPLETED allow >/dev/null 2>&1 || true; ")
+            append("cmd appops set \$p AUTO_START allow >/dev/null 2>&1 || true; ")
+            append("done; ")
+            if (isPackageInstalled(context, "com.termux")) {
+                append("pm grant com.termux android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true; ")
+                append("pm grant com.termux android.permission.READ_EXTERNAL_STORAGE >/dev/null 2>&1 || true; ")
+                append("pm grant com.termux android.permission.WRITE_EXTERNAL_STORAGE >/dev/null 2>&1 || true; ")
+                append("cmd appops set com.termux MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1 || true; ")
+            }
+            append("echo ROOT_PERMS_DONE")
+        }
+        val res = RootShell.exec(cmd, 12L)
+        val ok = res.ok && res.stdout.contains("ROOT_PERMS_DONE")
+        val itemCount = getChecklist(context, DeviceRole.FARM).count { it.requiredForRole && it.granted }
+        val totalReq = getChecklist(context, DeviceRole.FARM).count { it.requiredForRole }
+        ALogger.log("PERM-ROOT", "ok=$ok mgr=$mgr granted=$itemCount/$totalReq")
+        return ok to "Выдано через Root ($mgr): $itemCount/$totalReq обязательных"
     }
 }
 

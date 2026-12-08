@@ -15,6 +15,8 @@ object RomOptimizer {
 
     @Volatile
     private var cachedImei: String? = null
+    @Volatile
+    private var cachedRomProfile: RomProfile? = null
 
     private fun getProp(key: String): String {
         return try {
@@ -28,6 +30,7 @@ object RomOptimizer {
     }
 
     fun detect(): RomProfile {
+        cachedRomProfile?.let { return it }
         val manu = Build.MANUFACTURER.orEmpty().trim()
         val brand = Build.BRAND.orEmpty().trim()
         val model = Build.MODEL.orEmpty().trim()
@@ -38,7 +41,6 @@ object RomOptimizer {
         val rising = getProp("ro.rising.version")
         val lineage = getProp("ro.lineage.version")
         val oplus = getProp("ro.build.version.opporom").ifEmpty { getProp("ro.oplus.display.version") }
-        val hyperOs = getProp("ro.mi.os.version.name")
         val miui = getProp("ro.miui.ui.version.name")
         val vivoOs = getProp("ro.vivo.os.version")
         val transsionOs = getProp("ro.os.version").ifEmpty { getProp("ro.tr.os.version") }
@@ -78,9 +80,8 @@ object RomOptimizer {
             lineage.isNotEmpty() || display.contains("lineage", true) -> "LineageOS" to true
             oplus.isNotEmpty() || manu.contains("oppo", true) || manu.contains("oneplus", true) || manu.contains("realme", true) ->
                 "ColorOS / Oplus" to false
-            hyperOs.isNotEmpty() -> "HyperOS" to false
             miui.isNotEmpty() || manu.contains("xiaomi", true) || manu.contains("poco", true) || manu.contains("redmi", true) ->
-                "MIUI / HyperOS" to false
+                "MIUI / Xiaomi" to false
             vivoOs.isNotEmpty() || manu.contains("vivo", true) || manu.contains("iqoo", true) ->
                 "OriginOS / FuntouchOS" to false
             transsionOs.isNotEmpty() || manu.contains("infinix", true) || manu.contains("tecno", true) || manu.contains("itel", true) ->
@@ -98,9 +99,9 @@ object RomOptimizer {
                     add("ColorOS: закрепите FARM-ROOT в недавних (иконка замка), чтобы не рвался Bluetooth/Wi-Fi.")
                     add("ColorOS 15–17: отключите «Приостанавливать работу неиспользуемого приложения».")
                 }
-                family.contains("HyperOS") || family.contains("MIUI") -> {
-                    add("HyperOS/MIUI: включите «Автозапуск» в Безопасности и режим «Без ограничений» для батареи.")
-                    add("HyperOS: закрепите Termux и FARM-ROOT в списке недавних приложений.")
+                family.contains("MIUI") -> {
+                    add("MIUI: включите «Автозапуск» в Безопасности и режим «Без ограничений» для батареи.")
+                    add("MIUI: закрепите Termux и FARM-ROOT в списке недавних приложений.")
                 }
                 family.contains("OriginOS") -> {
                     add("OriginOS: включите «Высокое энергопотребление в фоне» и Autostart в iManager.")
@@ -122,9 +123,9 @@ object RomOptimizer {
                     add("ColorOS: lock FARM-ROOT in Recents so Bluetooth/Wi-Fi stays alive.")
                     add("ColorOS 15–17: disable 'Pause app activity if unused'.")
                 }
-                family.contains("HyperOS") || family.contains("MIUI") -> {
-                    add("HyperOS/MIUI: enable Autostart in Security and set Battery saver to 'No restrictions'.")
-                    add("HyperOS: lock Termux and FARM-ROOT in Recents.")
+                family.contains("MIUI") -> {
+                    add("MIUI: enable Autostart in Security and set Battery saver to 'No restrictions'.")
+                    add("MIUI: lock Termux and FARM-ROOT in Recents.")
                 }
                 family.contains("OriginOS") -> {
                     add("OriginOS: enable Background High Power Usage and Autostart in iManager.")
@@ -151,7 +152,7 @@ object RomOptimizer {
             isAospLike = isAosp,
             tipsRu = tipsRu,
             tipsEn = tipsEn
-        )
+        ).also { cachedRomProfile = it }
     }
 
     @SuppressLint("MissingPermission", "HardwareIds")
@@ -226,8 +227,20 @@ object RomOptimizer {
     }
 
     fun openOemAutostartSettings(context: Context): Boolean {
+        val prof = detect()
+        if (prof.family.contains("ColorOS") && AppPrefs(context).role == DeviceRole.FARM) {
+            // On ColorOS 15/16, com.oplus.battery activities require OPLUS_COMPONENT_SAFE;
+            // launching via root bypasses the signature guard cleanly while keeping non-root fallback below.
+            val res = RootShell.exec(
+                "am start -n com.oplus.battery/com.oplus.startupapp.view.StartupAppListActivity >/dev/null 2>&1 || " +
+                    "am start -a com.oplus.battery.permission.startup.StartupAppListActivity >/dev/null 2>&1",
+                4L
+            )
+            if (res.ok) return true
+        }
         val candidates = listOf(
             ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            ComponentName("com.oplus.battery", "com.oplus.startupapp.view.StartupAppListActivity"),
             ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerConsumptionActivity"),
             ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
             ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),

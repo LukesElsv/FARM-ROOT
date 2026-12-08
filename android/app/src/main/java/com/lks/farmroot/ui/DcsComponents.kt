@@ -143,9 +143,14 @@ fun DcsSwitch(
     onCheckedChange: (Boolean) -> Unit,
     theme: DcsThemeSpec
 ) {
-    val thumbOffset by animateDpAsState(if (checked) 22.dp else 3.dp, label = "sw")
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 3.dp,
+        animationSpec = tween(durationMillis = 110),
+        label = "sw"
+    )
     val trackColor by animateColorAsState(
-        if (checked) theme.accent else theme.surface2,
+        targetValue = if (checked) theme.accent else theme.surface2,
+        animationSpec = tween(durationMillis = 110),
         label = "sw_bg"
     )
     Box(
@@ -468,6 +473,7 @@ fun PermissionsChecklistBlock(
     theme: DcsThemeSpec,
     isEn: Boolean,
     initiallyExpanded: Boolean = true,
+    onGrantViaRoot: (() -> Unit)? = null,
     onRefresh: () -> Unit
 ) {
     val context = LocalContext.current
@@ -528,6 +534,21 @@ fun PermissionsChecklistBlock(
                         text = if (isEn) "Request Runtime Permissions" else "Запросить системные разрешения",
                         fontWeight = FontWeight.Bold
                     )
+                }
+
+                if (onGrantViaRoot != null) {
+                    OutlinedButton(
+                        onClick = onGrantViaRoot,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, theme.accent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isEn) "⚡ Grant All Permissions via Root" else "⚡ Выдать все права через Root",
+                            color = theme.accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
                 permissions.forEach { item ->
@@ -630,6 +651,10 @@ fun DcsDrawerContent(
             .fillMaxWidth(0.86f)
             .background(theme.surface)
             .border(1.dp, theme.border)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -884,87 +909,71 @@ fun InfoModalDialog(
         if (isEn) {
             listOf(
                 InfoBulletItem(
-                    "Native Android App + Landscape Split UI (Jetpack Compose + DCS V11.90)",
-                    "Dual-role Android controller with a 4-step Onboarding wizard, 4 main tabs (Home, Bots, Logs, System), live countdowns, 17 DCS themes, L-Haptics, slide-to-tap gestures, and WhatsApp-tablet split navigation rail in landscape mode."
+                    "NABL9 · Instant UI, Auto-Engine Launch & Boot/Doze Armor",
+                    "Instant optimistic bot/switch UI + cached RomProfile & single snapshot pass, automatic script start on Farm launch & Resume (cgroup-detached), root service.d + DirectBoot autostart, WifiLock + SPECIAL_USE FGS + standby-bucket active, and Power-button safe VPN heal."
                 ),
                 InfoBulletItem(
-                    "Native Multi-Admin Support + Connected Admins Manager",
-                    "Supports unlimited concurrent Admin phones and PC Desktop clients over Bluetooth & Wi-Fi/Tailscale with per-session VersionSync isolation, executeActionJson mutex, Farm-side join confirmation dialog, and a Connected Admins panel at the top of System with instant 1-tap disconnect."
+                    "ColorOS 16 / Android 16 Adaptation + Full AOSP Compatibility (NABL9 vs NABL4)",
+                    "Adapted for ColorOS 16 (OnePlus/Oppo, KernelSU Next) while keeping full support for AOSP, RisingOS, LineageOS, MIUI, and Magisk/APatch."
                 ),
                 InfoBulletItem(
-                    "PC Desktop Client (desktop/farm_desktop.py)",
-                    "Zero-dependency Python Desktop Client for Windows managing multiple Farms simultaneously over TCP 30310 / UDP 30311 discovery, with full Dashboard, Bots/Batch rescheduler, Logs, and direct APK/script push to Farms."
+                    "One-Tap Root Permissions & Startup Crash Guard",
+                    "Fixed startup EACCES crash when All Files Access is not granted yet, added 1-tap Root permission grant (pm grant + appops + Doze whitelist), and fixed ColorOS 16 StartupAppListActivity launch via root."
                 ),
                 InfoBulletItem(
-                    "Hardened APK Version Sync (PackageInstaller.Session + SHA-256)",
-                    "Uses PackageInstaller sessions, unique cache filenames, live sourceDir resolution, SHA-256 verification, versionCode bump (#303107), bright screen wake lock, and smart confirmation (pulling Farm → Admin runs without blocking on Farm)."
+                    "Clean Termux Bootstrap & No LD_LIBRARY_PATH Conflict",
+                    "Auto-initializes Termux, installs bash/curl/jq/coreutils as Termux UID with inet group (3003) and AOSP Magisk fallback, and unsets LD_LIBRARY_PATH so Termux libraries never break Android uiautomator/am/cmd."
                 ),
                 InfoBulletItem(
-                    "Local App ↔ Engine Bus & Quiet Mode",
-                    "Added atomic filesystem IPC (app_cmd_queue/*.cmd + app_events.jsonl) so the app works even when Telegram or the internet is down. Added scheduled Quiet Mode (is_quiet_mode_active) and independent toggles for TG bot polling and TG notifications."
+                    "Dynamic Happ VPN Detection (ColorOS + AOSP)",
+                    "Auto-detects su.happ.proxyutility, com.happ.proxyutility, and com.happproxy with dynamic launcher resolution, /proc/net/dev tun check, adaptive wm size taps, and screenshot ring verification."
                 ),
                 InfoBulletItem(
-                    "Smart Happ VPN Recovery & Honest Diagnostics",
-                    "Added tun-interface verification (is_happ_vpn_active), root wm size adaptive tap coordinates in happ_vpn_smart_connect, am force-stop recovery, and fixed run_self_diagnostics to return exit code 2 (E05) on Telegram API failure and auto-reconnect VPN in fix mode."
+                    "Reliable Telegram Send & Cyrillic Deep-Link Fallback",
+                    "Fixed Send button overlap (taps right edge outside EditText), refreshes coordinates after keyboard appears, fixes uiautomator --compressed timeouts, and re-fires tg://resolve for non-ASCII commands."
                 ),
                 InfoBulletItem(
-                    "Deep Doze & Process Survival (make_immortal)",
-                    "Beyond termux-wake-lock: FarmForegroundService holds a native PARTIAL_WAKE_LOCK, scripts whitelist com.lks.farmroot, com.termux & com.happproxy in dumpsys deviceidle, grant RUN_IN_BACKGROUND / RUN_ANY_IN_BACKGROUND via appops, set oom_score_adj = -1000, monitor ENGINE_STALL (60s), and surface separate battery checklists for FARM-ROOT and Termux."
+                    "Clean Log Tab Scroll, Drawer Layer Isolation & App-Only Diag",
+                    "Fixed LogsScreen horizontal tab scrolling (disabled slide-glow intercept on log tabs only), isolated Navigation Drawer touch layer so background buttons can never trigger through it, fixed false E04 when TG bot is disabled, and auto-reopens Onboarding on Role switch."
                 ),
                 InfoBulletItem(
-                    "Targeted 1-Cycle Reschedule & Multi-Batch Guard",
-                    "Rescheduling 1 cycle overwrites the target to now + chosen time instead of stacking on top of remaining time. Multi-batch bots lock out card quick-shifts and require picking the exact batch via ✏️ before rescheduling."
-                ),
-                InfoBulletItem(
-                    "Macro Anti-Interference, Custom Screen Sleep & ALOGS",
-                    "Added check_fg_interference to detect user lockscreen or focus steals, isolated ALOGS stream (alogs_tg_bots.log), configurable Screen Sleep delay menu, automatic system timezone sync, parse_time_hhmm_any, and 4 vibration drivers in device_vibrate."
-                ),
-                InfoBulletItem(
-                    "3-Stage Auto-Recovery, Error Catalog E01–E30 & RS Speed",
-                    "Added detached UI -> Soft -> Hard reboot escalation (.relaunch_ui.sh / .relaunch_soft.sh), full E01–E30 catalog with E08 permission checks, LazyColumn lists, drawWithCache icons, async haptics, and diffed snapshot publishing."
+                    "versionCode 303107 -> 303112 (versionName 3.03.100)",
+                    "Clean upgrade over NABL4 (303107) and NABL8 (303111), keeping Multi-Admin BT/Wi-Fi link, Version Sync, Quiet Mode, and RS UI speed."
                 )
             )
         } else {
             listOf(
                 InfoBulletItem(
-                    "Нативное Android-приложение + горизонтальный режим (Compose + DCS V11.90)",
-                    "Контроллер с 4-шаговым мастером, 4 вкладками, 17 «живыми» темами DCS и L-Haptics. В горизонтальной ориентации интерфейс перестраивается в двухпанельный макет (как WhatsApp на планшетах): боковая панель разделов слева и полноэкранный контент справа."
+                    "NABL9 · Мгновенный отклик, автостарт скрипта и защита от сна",
+                    "Мгновенный отклик кнопок и свитчей (оптимистичный UI + кэш getprop и единый снимок), автозапуск скрипта сразу при старте фермы и кнопке «Запустить», автозапуск ОС через /data/adb/service.d и DirectBoot, броня SPECIAL_USE + WifiLock + standby-bucket, и защита кнопки питания от ложного пробуждения."
                 ),
                 InfoBulletItem(
-                    "Нативный мульти-админ + панель подключённых администраторов",
-                    "Поддержка одновременного подключения нескольких телефонов-админов и ПК по Bluetooth и Wi-Fi/Tailscale с изоляцией сессий, мьютексом команд, подтверждением входа на ферме («Принять / Отклонить») и верхним списком в «Системе» для мгновенного отключения любого админа."
+                    "Адаптация под ColorOS 16 / Android 16 + полная совместимость с AOSP (NABL9 vs NABL4)",
+                    "Адаптировано под ColorOS 16 (OnePlus/Oppo, KernelSU Next) с сохранением всех зависимостей и прежней логики для AOSP, RisingOS, LineageOS, MIUI и Magisk/APatch."
                 ),
                 InfoBulletItem(
-                    "Клиент для ПК (desktop/farm_desktop.py)",
-                    "Лёгкий клиент для Windows на базе Python (без сторонних библиотек) для одновременного управления множеством ферм по TCP 30310 и автопоиску UDP 30311: панель, боты, перенос батчей, логи и прямая отправка APK на ферму."
+                    "Выдача всех прав через Root и защита от падения на старте",
+                    "Устранён вылет EACCES при отсутствии доступа ко всем файлам на старте, добавлена выдача всех прав в 1 нажатие через Root (pm grant + appops + Doze whitelist) и открытие автозапуска ColorOS 16."
                 ),
                 InfoBulletItem(
-                    "Надёжный обмен APK (PackageInstaller.Session + SHA-256)",
-                    "Используются системные сессии PackageInstaller (без кэширования старых URI в ColorOS), проверка SHA-256, уникальные имена файлов, контроль прав установки, блокировка сна экрана и умные подтверждения (стягивание с Фермы на Админа не блокирует ферму)."
+                    "Чистый запуск Termux без конфликта LD_LIBRARY_PATH",
+                    "Добавлены автоинициализация Termux, установка bash/curl/jq/coreutils от UID Termux с группой inet (3003) и фолбэком для AOSP, а также сброс LD_LIBRARY_PATH, чтобы библиотеки Termux не ломали uiautomator/am/cmd."
                 ),
                 InfoBulletItem(
-                    "Локальная шина App ↔ Engine и Тихий режим (Quiet Mode)",
-                    "Атомарный обмен через app_cmd_queue/*.cmd и app_events.jsonl позволяет управлять фермой даже без интернета и Telegram. Добавлены расписание тихого режима (is_quiet_mode_active) и раздельные переключатели TG-бота и TG-уведомлений."
+                    "Динамическое определение Happ VPN (ColorOS + AOSP)",
+                    "Автопоиск пакета su.happ.proxyutility, com.happ.proxyutility и com.happproxy, динамический запуск Activity, проверка tun через /proc/net/dev, адаптивные координаты wm size и проверка кольца по скриншоту."
                 ),
                 InfoBulletItem(
-                    "Умный Happ VPN и честная диагностика (diag)",
-                    "Добавлены проверка активного tun-интерфейса (is_happ_vpn_active), расчёт координат по реальному wm size через root в happ_vpn_smart_connect и аварийный перезапуск com.happproxy. Диагностика run_self_diagnostics при отвале Telegram API возвращает код 2 (E05) вместо зелёного 0 и в режиме fix сама переподключает VPN."
+                    "Надёжная отправка в Telegram и кириллица",
+                    "Исправлен промах по кнопке отправки из-за перекрытия с EditText (тап по правому краю), пересчёт координат после открытия клавиатуры, фикс таймаутов uiautomator и повтор tg://resolve для кириллицы."
                 ),
                 InfoBulletItem(
-                    "Защита от Deep Doze и усыпления процесса (make_immortal)",
-                    "Помимо termux-wake-lock, сервис держит нативный PARTIAL_WAKE_LOCK, прописывает com.lks.farmroot, com.termux и com.happproxy в deviceidle whitelist, выдаёт appops RUN_IN_BACKGROUND / RUN_ANY_IN_BACKGROUND allow, выставляет oom_score_adj = -1000, ловит зависание ENGINE_STALL (60с) и проверяет оптимизацию батареи отдельно для FARM-ROOT и Termux."
+                    "Плавный скролл вкладок логов, изоляция меню и чистая диагностика",
+                    "Убран перехват свечения/слайда на панели вкладок логов (теперь скроллится плавно), изолированы касания выдвижного меню-бутерброда от нижних кнопок, исправлена ложная E04 без TG-бота и добавлен авто-мастер при смене роли."
                 ),
                 InfoBulletItem(
-                    "Точечный «Перенос на 1 цикл» и защита мульти-батчей",
-                    "Перенос на 1 цикл перезаписывает таймер на «сейчас + указанное время», а не накидывает его поверх остатка. Если у бота 2+ батча, быстрый сдвиг с карточки скрыт, а перенос в редакторе требует явного выбора нужного батча через ✏️."
-                ),
-                InfoBulletItem(
-                    "Защита макроса, настраиваемый «Сон экрана» и ALOGS",
-                    "Добавлена проверка перехвата фокуса/экрана (check_fg_interference), отдельный отладочный поток ALOGS (alogs_tg_bots.log), меню настройки задержки выключения экрана (screen_off_delay), автосинхронизация часового пояса (sync_system_timezone), parse_time_hhmm_any и 4 драйвера вибрации в device_vibrate."
-                ),
-                InfoBulletItem(
-                    "3-уровневое самовосстановление, каталог E01–E30 и ускорение RS",
-                    "Реализована эскалация ребутов UI → Soft → Hard (.relaunch_ui.sh / .relaunch_soft.sh), полный справочник ошибок E01–E30 с проверкой прав E08, ленивые списки LazyColumn, кэширование иконок drawWithCache, асинхронный вибро-отклик и подавление лишних перерисовок."
+                    "versionCode 303107 -> 303112 (версия 3.03.100)",
+                    "Устанавливается поверх NABL4 (303107) и NABL8 (303111), сохраняя мульти-админ по BT/Wi-Fi, синхронизацию APK, тихий режим и ускорение RS."
                 )
             )
         }
@@ -1020,7 +1029,7 @@ fun InfoModalDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Header row matching DCS Info Modal + NABL4 · RS badge next to version (shown ONLY in Info modal)
+                    // Header row matching DCS Info Modal + NABL8 · RS badge next to version (shown ONLY in Info modal)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1043,7 +1052,7 @@ fun InfoModalDialog(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "NABL4 · RS",
+                                text = "NABL9 · RS",
                                 color = if (theme.isDark) Color.White else theme.text,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
@@ -1056,16 +1065,16 @@ fun InfoModalDialog(
 
                     Text(
                         text = if (isEn) {
-                            "FARM-ROOT V3.03.100 (NABL4 · RS) is a dual-device automation platform combining the Termux macro engine with a native Jetpack Compose controller for Farm (root) and Admin (non-root) over Bluetooth and Wi-Fi."
+                            "FARM-ROOT V3.03.100 (NABL9 · RS) is a dual-device automation platform combining the Termux macro engine with a native Jetpack Compose controller for Farm (root) and Admin (non-root) over Bluetooth and Wi-Fi."
                         } else {
-                            "FARM-ROOT V3.03.100 (NABL4 · RS) — единая система автоматизации Telegram-ботов, объединяющая обновлённый движок Termux и нативное Android-приложение в стиле DCS V11.90 для телефона-фермы (root) и админского устройства (без root)."
+                            "FARM-ROOT V3.03.100 (NABL9 · RS) — единая система автоматизации Telegram-ботов, объединяющая обновлённый движок Termux и нативное Android-приложение в стиле DCS V11.90 для телефона-фермы (root) и админского устройства (без root)."
                         },
                         color = theme.text,
                         fontSize = 13.sp,
                         lineHeight = 19.sp
                     )
 
-                    // Changelog panel vs farm_V2.9.2.10
+                    // Changelog panel vs NABL4
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = theme.surface2,
@@ -1085,9 +1094,9 @@ fun InfoModalDialog(
                             ) {
                                 Text(
                                     text = if (isEn) {
-                                        "Что нового в V3.03.100 (NABL4 · RS) vs V2.9.2.10"
+                                        "What's New in V3.03.100 (NABL9 · RS) vs NABL4"
                                     } else {
-                                        "Что нового в V3.03.100 (NABL4 · RS) vs farm_V2.9.2.10"
+                                        "Что нового в V3.03.100 (NABL9 · RS) vs NABL4 (GitHub)"
                                     },
                                     color = theme.accent,
                                     fontWeight = FontWeight.ExtraBold,
@@ -1349,7 +1358,7 @@ fun InfoModalDialog(
 
                     // Bottom .info-version signature
                     Text(
-                        text = "Version V3.03.100 (NABL4 · RS) BY LKS",
+                        text = "Version V3.03.100 (NABL9 · RS) BY LKS",
                         color = theme.accent.copy(alpha = 0.92f),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
@@ -1378,6 +1387,7 @@ val LocalDcsTheme = compositionLocalOf { DcsThemes.all.first() }
 
 class SlideTargetEntry(
     val id: String,
+    var layer: Int,
     var enabled: Boolean,
     var isClickable: Boolean,
     var triggerOnSlide: Boolean,
@@ -1395,10 +1405,28 @@ class SlideTargetState {
 @Composable
 fun rememberSlideTargetState(): SlideTargetState = remember { SlideTargetState() }
 
+val LocalSlideLayer = compositionLocalOf { 0 }
+
 class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) {
     private val targets = linkedMapOf<String, SlideTargetEntry>()
     private val activePointerTracks = mutableMapOf<Long, PointerSlideTrack>()
     @Volatile private var suppressClicksUntilMs = 0L
+    @Volatile var minActiveLayer: Int = 0
+        private set
+
+    fun updateMinActiveLayer(layer: Int) {
+        if (minActiveLayer == layer) return
+        minActiveLayer = layer
+        val it = activePointerTracks.entries.iterator()
+        while (it.hasNext()) {
+            val tr = it.next().value
+            val startEntry = targets[tr.startTargetId]
+            if (startEntry == null || startEntry.layer < minActiveLayer) {
+                it.remove()
+            }
+        }
+        refreshEntryVisuals()
+    }
 
     private data class PointerSlideTrack(
         val pointerId: Long,
@@ -1412,6 +1440,7 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
 
     fun registerOrUpdate(
         id: String,
+        layer: Int = 0,
         enabled: Boolean,
         isClickable: Boolean,
         triggerOnSlide: Boolean = true,
@@ -1421,6 +1450,7 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
     ) {
         val existing = targets[id]
         if (existing != null) {
+            existing.layer = layer
             existing.enabled = enabled
             existing.isClickable = isClickable
             existing.triggerOnSlide = triggerOnSlide
@@ -1428,7 +1458,7 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
             existing.onClick = onClick
         } else {
             targets[id] = SlideTargetEntry(
-                id, enabled, isClickable, triggerOnSlide, bounds, onClick,
+                id, layer, enabled, isClickable, triggerOnSlide, bounds, onClick,
                 state.slidePressed, state.slideTouches
             )
         }
@@ -1463,6 +1493,7 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
         var bestArea = Float.MAX_VALUE
         for (entry in targets.values) {
             if (!entry.enabled) continue
+            if (entry.layer < minActiveLayer) continue
             if (clickableOnly && !entry.isClickable) continue
             val b = entry.boundsInRoot
             if (!isVisibleBounds(b) || !b.contains(posInRoot)) continue
@@ -1494,6 +1525,11 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
             return
         }
         for (entry in targets.values) {
+            if (entry.layer < minActiveLayer) {
+                if (entry.slidePressed.value) entry.slidePressed.value = false
+                if (entry.slideTouches.value.isNotEmpty()) entry.slideTouches.value = emptyList()
+                continue
+            }
             var matched: MutableList<Offset>? = null
             for (tr in activePointerTracks.values) {
                 if (tr.cancelledByScroll || !tr.hasSlidAcross) continue
@@ -1605,11 +1641,13 @@ val LocalSlideController = compositionLocalOf<SlideInteractionController?> { nul
 @Composable
 fun SlideInteractionHost(
     modifier: Modifier = Modifier,
+    minActiveLayer: Int = 0,
     onSlideTick: () -> Unit = {},
     content: @Composable BoxScope.() -> Unit
 ) {
     val latestOnTick by rememberUpdatedState(onSlideTick)
     val controller = remember { SlideInteractionController { latestOnTick() } }
+    SideEffect { controller.updateMinActiveLayer(minActiveLayer) }
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
     CompositionLocalProvider(LocalSlideController provides controller) {
         Box(
@@ -1657,6 +1695,7 @@ fun Modifier.dcsSlideClickable(
     onClick: () -> Unit
 ): Modifier {
     val controller = LocalSlideController.current
+    val slideLayer = LocalSlideLayer.current
     val targetId = remember { "btn_${java.util.UUID.randomUUID()}" }
     val latestOnClick by rememberUpdatedState(onClick)
 
@@ -1669,11 +1708,11 @@ fun Modifier.dcsSlideClickable(
     return this
         .onGloballyPositioned { coords ->
             if (coords.isAttached) {
-                controller?.registerOrUpdate(targetId, enabled, isClickable = true, triggerOnSlide = triggerOnSlide, coords.boundsInRoot(), { latestOnClick() }, slideState)
+                controller?.registerOrUpdate(targetId, slideLayer, enabled, isClickable = true, triggerOnSlide = triggerOnSlide, coords.boundsInRoot(), { latestOnClick() }, slideState)
             }
         }
         .clickable(enabled = enabled) {
-            if (controller == null || !controller.consumeIfSuppressed()) {
+            if (controller == null || (slideLayer >= controller.minActiveLayer && !controller.consumeIfSuppressed())) {
                 latestOnClick()
             }
         }
@@ -1802,6 +1841,7 @@ fun Modifier.dcsTileTouchGlow(
 ): Modifier {
     val theme = LocalDcsTheme.current
     val controller = LocalSlideController.current
+    val slideLayer = LocalSlideLayer.current
     val tileId = remember { "tile_${java.util.UUID.randomUUID()}" }
     val latestOnClick by rememberUpdatedState(onClick)
     val touchState = rememberTouchGlowState()
@@ -1832,6 +1872,7 @@ fun Modifier.dcsTileTouchGlow(
                 val fn = latestOnClick
                 controller?.registerOrUpdate(
                     id = tileId,
+                    layer = slideLayer,
                     enabled = true,
                     isClickable = fn != null,
                     triggerOnSlide = triggerOnSlide,
@@ -1850,7 +1891,7 @@ fun Modifier.dcsTileTouchGlow(
         .then(
             if (onClick != null) {
                 Modifier.clickable {
-                    if (controller == null || !controller.consumeIfSuppressed()) {
+                    if (controller == null || (slideLayer >= controller.minActiveLayer && !controller.consumeIfSuppressed())) {
                         latestOnClick?.invoke()
                     }
                 }
@@ -1951,12 +1992,13 @@ fun DcsGlowChip(
     theme: DcsThemeSpec,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    icon: CosIcon? = null
+    icon: CosIcon? = null,
+    enableSlideAndGlow: Boolean = true
 ) {
     val touchState = rememberTouchGlowState()
     val slideState = rememberSlideTargetState()
-    val pressed by remember {
-        derivedStateOf { touchState.pressed.value || slideState.slidePressed.value }
+    val pressed by remember(enableSlideAndGlow) {
+        derivedStateOf { enableSlideAndGlow && (touchState.pressed.value || slideState.slidePressed.value) }
     }
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.93f else 1f,
@@ -1996,9 +2038,16 @@ fun DcsGlowChip(
             .clip(RoundedCornerShape(14.dp))
             .background(bgColor)
             .border(if (selected) 1.4.dp else 1.dp, borderColor, RoundedCornerShape(14.dp))
-            .dcsTrackPointerGlow(touchState, true)
-            .dcsFingerGlowState(touchState.touches, slideState.slideTouches, fingerAlphaState, theme, cornerRadius = 14.dp)
-            .dcsSlideClickable(enabled = true, slideState = slideState, onClick = onClick)
+            .then(
+                if (enableSlideAndGlow) {
+                    Modifier
+                        .dcsTrackPointerGlow(touchState, true)
+                        .dcsFingerGlowState(touchState.touches, slideState.slideTouches, fingerAlphaState, theme, cornerRadius = 14.dp)
+                        .dcsSlideClickable(enabled = true, slideState = slideState, onClick = onClick)
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                }
+            )
             .padding(horizontal = 12.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {

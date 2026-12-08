@@ -6,6 +6,7 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,7 +56,7 @@ fun MainShell(vm: FarmViewModel) {
     val pendingAdminJoin by FarmRuntimeBus.pendingAdminJoin.collectAsState()
     val connectedAdmins by FarmRuntimeBus.connectedAdmins.collectAsState()
     val syncProgress by FarmRuntimeBus.syncProgress.collectAsState()
-    val keepScreenOnForSync = syncProgress.active || (settings.role == DeviceRole.FARM && (pendingSync != null || pendingAdminJoin != null))
+    val keepScreenOnForSync = syncProgress.active
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
@@ -137,9 +138,21 @@ fun MainShell(vm: FarmViewModel) {
         }
     }
 
+    val drawerOverlayActive = drawerState.currentValue != DrawerValue.Closed ||
+        drawerState.targetValue != DrawerValue.Closed ||
+        drawerState.isOpen
+    val minActiveSlideLayer = when {
+        busyText != null -> 2
+        drawerOverlayActive -> 1
+        else -> 0
+    }
+
     MaterialTheme(colorScheme = themeColorScheme) {
     CompositionLocalProvider(LocalDcsTheme provides theme) {
-    SlideInteractionHost(onSlideTick = { vm.haptics.slideTick() }) {
+    SlideInteractionHost(
+        minActiveLayer = minActiveSlideLayer,
+        onSlideTick = { vm.haptics.slideTick() }
+    ) {
     DcsBackground(theme = theme, powerSave = settings.powerSave) {
         if (!settings.onboardingDone || settings.role == DeviceRole.UNSET) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -159,19 +172,21 @@ fun MainShell(vm: FarmViewModel) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 drawerContent = {
-                    DcsDrawerContent(
-                        theme = theme,
-                        settings = settings,
-                        hasVibrator = vm.haptics.hasVibrator(),
-                        onSelectTheme = { vm.setTheme(it) },
-                        onToggleHaptics = { vm.setHapticsEnabled(it) },
-                        onChangeHapticsIntensity = { vm.setHapticsIntensity(it) },
-                        onPreviewHapticsIntensity = { vm.previewHapticsIntensity(it) },
-                        onTestHaptics = { vm.testHaptics() },
-                        onTogglePowerSave = { vm.setPowerSave(it) },
-                        onSelectLanguage = { vm.setLanguage(it) },
-                        onClose = { scope.launch { drawerState.close() } }
-                    )
+                    CompositionLocalProvider(LocalSlideLayer provides 1) {
+                        DcsDrawerContent(
+                            theme = theme,
+                            settings = settings,
+                            hasVibrator = vm.haptics.hasVibrator(),
+                            onSelectTheme = { vm.setTheme(it) },
+                            onToggleHaptics = { vm.setHapticsEnabled(it) },
+                            onChangeHapticsIntensity = { vm.setHapticsIntensity(it) },
+                            onPreviewHapticsIntensity = { vm.previewHapticsIntensity(it) },
+                            onTestHaptics = { vm.testHaptics() },
+                            onTogglePowerSave = { vm.setPowerSave(it) },
+                            onSelectLanguage = { vm.setLanguage(it) },
+                            onClose = { scope.launch { drawerState.close() } }
+                        )
+                    }
                 }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -436,7 +451,10 @@ fun MainShell(vm: FarmViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.42f))
-                    .clickable(enabled = false) {},
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {},
                 contentAlignment = Alignment.Center
             ) {
                 DcsCard(theme = theme, cornerRadius = 20.dp) {

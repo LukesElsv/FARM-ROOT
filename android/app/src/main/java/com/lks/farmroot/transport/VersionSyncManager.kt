@@ -164,17 +164,16 @@ class VersionSyncManager(
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun acquireTransferScreenLock() {
         if (!isFarm) return
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
             val wl = transferScreenLock ?: pm.newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "farmroot:sync_screen_lock"
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "farmroot:sync_transfer_lock"
             ).apply { setReferenceCounted(false) }.also { transferScreenLock = it }
             wl.acquire(5 * 60_000L)
-            ALogger.log("SYNC", "Farm screen sleep lock acquired for transfer")
+            ALogger.log("SYNC", "Farm partial wake lock acquired for transfer")
         } catch (_: Throwable) {
         }
     }

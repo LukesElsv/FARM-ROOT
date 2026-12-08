@@ -945,6 +945,7 @@ fun SystemScreen(
             theme = theme,
             isEn = isEn,
             initiallyExpanded = false,
+            onGrantViaRoot = if (isFarm) ({ vm.grantAllPermissionsViaRoot() }) else null,
             onRefresh = { vm.refreshLocalPermissionsAndChannels() }
         )
 

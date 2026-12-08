@@ -12,7 +12,7 @@ android {
         applicationId = "com.lks.farmroot"
         minSdk = 26
         targetSdk = 34
-        versionCode = 303107
+        versionCode = 303112
         versionName = "3.03.100"
     }
 
