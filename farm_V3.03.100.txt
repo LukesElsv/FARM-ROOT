@@ -70,6 +70,7 @@ MACRO_LOG="$LOG_DIR/macro.log"
 MACRO_REPORT="$LOG_DIR/macro_report.log"
 MACRO_RUNNER="$STATE_DIR/macro_exec.sh"
 DIAG_REPORT="$LOG_DIR/diag_report.log"
+STATUS_REPORTS_FILE="$LOG_DIR/status_reports.jsonl"
 CORE_OUT="$LOG_DIR/core_output.log"
 PATCH_LOG="$LOG_DIR/patches.log"
 
@@ -218,9 +219,16 @@ LAST_LOG_TIME="--:--:--"
 LAST_LOG_TAG="⚙️"
 LAST_LOG_MSG="Init..."
 
-HEARTBEAT_TIMEOUT=60
+HEARTBEAT_TIMEOUT=90
 WATCHDOG_TICK=5
 CORE_BOOT_DELAY=1
+CORE_STAGE_FILE="$STATE_DIR/core_stage.txt"
+
+touch_heartbeat() {
+  local st="${1:-}"
+  printf '%s\n' "${EPOCHSECONDS:-$(date +%s)}" > "$HEARTBEAT_FILE" 2>/dev/null
+  [ -n "$st" ] && printf '%s\n' "$st" > "$CORE_STAGE_FILE" 2>/dev/null
+}
 
 BATCH_REPEAT_DELAY=1
 DEFAULT_BATCH_INTERVAL=3600
@@ -1159,10 +1167,17 @@ send_tg_plain() {
   is_tg_bot_enabled || return 0
   local txt
   txt=$(short_text "$1")
-  curl -s --connect-timeout 3 -m 8 -X POST \
-    --data-urlencode "chat_id=$TG_CHAT_ID" \
-    --data-urlencode "text=$txt" \
-    "https://api.telegram.org/bot$TG_TOKEN/sendMessage" >/dev/null 2>&1
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 12 curl -s --connect-timeout 3 -m 8 -X POST \
+      --data-urlencode "chat_id=$TG_CHAT_ID" \
+      --data-urlencode "text=$txt" \
+      "https://api.telegram.org/bot$TG_TOKEN/sendMessage" >/dev/null 2>&1
+  else
+    curl -s --connect-timeout 3 -m 8 -X POST \
+      --data-urlencode "chat_id=$TG_CHAT_ID" \
+      --data-urlencode "text=$txt" \
+      "https://api.telegram.org/bot$TG_TOKEN/sendMessage" >/dev/null 2>&1
+  fi
 }
 
 parse_hh_mm_to_seconds() {
@@ -1255,7 +1270,11 @@ get_phone_time_parts() {
     out=$(/system/bin/date +'%s %H %M %S' 2>/dev/null)
   fi
   if [ -z "$out" ] && command -v su >/dev/null 2>&1; then
-    out=$(su -c "/system/bin/date +'%s %H %M %S'" 2>/dev/null)
+    if command -v timeout >/dev/null 2>&1; then
+      out=$(timeout 4 su -c "/system/bin/date +'%s %H %M %S'" 2>/dev/null)
+    else
+      out=$(su -c "/system/bin/date +'%s %H %M %S'" 2>/dev/null)
+    fi
   fi
   if [ -z "$out" ] || [ $(echo "$out" | wc -w) -ne 4 ]; then
     sync_system_timezone
@@ -1342,9 +1361,16 @@ emit_app_event() {
   APP_EVENT_SEQ=$(( (APP_EVENT_SEQ + 1) % 1000 ))
   eid=$(( ts * 1000 + APP_EVENT_SEQ ))
   mkdir -p "$STATE_DIR" 2>/dev/null
-  title=$(printf '%s' "$title" | tr '\r\n\t' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-  msg=$(printf '%s' "$msg" | tr '\r\n\t' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-  line="{\"id\":$eid,\"ts\":$ts,\"sev\":\"$sev\",\"code\":\"$code\",\"title\":\"$title\",\"msg\":\"$msg\"}"
+  if command -v jq >/dev/null 2>&1; then
+    line=$(jq -cn --argjson id "$eid" --argjson ts "$ts" --arg sev "$sev" --arg code "$code" --arg title "$title" --arg msg "$msg" '{id:$id,ts:$ts,sev:$sev,code:$code,title:$title,msg:$msg}' 2>/dev/null)
+  else
+    line=""
+  fi
+  if [ -z "$line" ]; then
+    title=$(printf '%s' "$title" | tr '\r\n\t' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+    msg=$(printf '%s' "$msg" | awk 'BEGIN{ORS=""} NR>1{printf "\\n"} {gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); gsub(/\r/,""); gsub(/\t/,"  "); print}' 2>/dev/null)
+    line="{\"id\":$eid,\"ts\":$ts,\"sev\":\"$sev\",\"code\":\"$code\",\"title\":\"$title\",\"msg\":\"$msg\"}"
+  fi
   printf '%s\n' "$line" >> "$APP_EVENTS_FILE" 2>/dev/null
   if [ -f "$APP_EVENTS_FILE" ]; then
     local sz
@@ -1386,31 +1412,59 @@ reload_tg_credentials() {
   TG_CHAT_ID="$c"
 }
 
+HAPP_PKG_CHECK_TS=0
+HAPP_PKG_PRESENT=0
 is_happ_vpn_enabled() {
-  local v
+  local v now
   v=$(cat "$HAPP_VPN_ENABLED_FILE" 2>/dev/null | tr -d ' \r\n')
   [ "$v" = "0" ] && return 1
-  if ! pm list packages 2>/dev/null | grep -qiE 'happproxy|proxyutility|happ\.vpn|happ\.proxy'; then
-    return 1
+  now=${EPOCHSECONDS:-$(date +%s)}
+  if [ "$((now - HAPP_PKG_CHECK_TS))" -lt 60 ] 2>/dev/null; then
+    [ "$HAPP_PKG_PRESENT" = "1" ] && return 0 || return 1
   fi
-  return 0
+  HAPP_PKG_CHECK_TS="$now"
+  if command -v timeout >/dev/null 2>&1; then
+    if timeout 5 pm list packages 2>/dev/null | grep -qiE 'happproxy|proxyutility|happ\.vpn|happ\.proxy'; then
+      HAPP_PKG_PRESENT=1; return 0
+    fi
+  elif pm list packages 2>/dev/null | grep -qiE 'happproxy|proxyutility|happ\.vpn|happ\.proxy'; then
+    HAPP_PKG_PRESENT=1; return 0
+  fi
+  HAPP_PKG_PRESENT=0
+  return 1
 }
 
 run_as_root_sh() {
   local cmd="$1"
   if [ "$(id -u 2>/dev/null)" = "0" ]; then
-    /system/bin/sh -c "$cmd" >/dev/null 2>&1
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 12 /system/bin/sh -c "$cmd" >/dev/null 2>&1
+    else
+      /system/bin/sh -c "$cmd" >/dev/null 2>&1
+    fi
   else
-    su -c "$cmd" >/dev/null 2>&1
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 12 su -c "$cmd" >/dev/null 2>&1
+    else
+      su -c "$cmd" >/dev/null 2>&1
+    fi
   fi
 }
 
 run_as_root_out() {
   local cmd="$1"
   if [ "$(id -u 2>/dev/null)" = "0" ]; then
-    /system/bin/sh -c "$cmd" 2>/dev/null
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 12 /system/bin/sh -c "$cmd" 2>/dev/null
+    else
+      /system/bin/sh -c "$cmd" 2>/dev/null
+    fi
   else
-    su -c "$cmd" 2>/dev/null
+    if command -v timeout >/dev/null 2>&1; then
+      timeout 12 su -c "$cmd" 2>/dev/null
+    else
+      su -c "$cmd" 2>/dev/null
+    fi
   fi
 }
 
@@ -1427,6 +1481,7 @@ is_happ_vpn_active() {
 wait_happ_vpn_state() {
   local want="${1:-1}" max_i="${2:-7}" i=0
   while [ "$i" -lt "$max_i" ]; do
+    touch_heartbeat "vpn_wait"
     if is_happ_vpn_active; then
       [ "$want" = "1" ] && return 0
     else
@@ -1435,6 +1490,7 @@ wait_happ_vpn_state() {
     sleep 1
     i=$((i + 1))
   done
+  touch_heartbeat "vpn_wait"
   if is_happ_vpn_active; then [ "$want" = "1" ]; else [ "$want" = "0" ]; fi
 }
 
@@ -1550,11 +1606,11 @@ reconnect_happ_vpn() {
     return 1
   fi
   echo "$now" > "$VPN_LAST_RECONNECT_TS_FILE" 2>/dev/null
-  date +%s > "$HEARTBEAT_FILE" 2>/dev/null
+  touch_heartbeat "vpn_reconnect"
   log "🌐 VPN" "Smart Happ VPN reconnect (force=$force)..."
   emit_app_event "INFO" "VPN" "Переподключение Happ VPN" "Проверка системного статуса и перезапуск VPN"
   happ_vpn_smart_connect "reconnect"
-  date +%s > "$HEARTBEAT_FILE" 2>/dev/null
+  touch_heartbeat "vpn_reconnect"
   rm -f "$NET_CHECK_CACHE_FILE" "$NET_CHECK_TS_FILE" 2>/dev/null
   if ! is_happ_vpn_active; then
     emit_app_event "HIGH" "VPN_ERR" "Happ VPN не поднялся" "Системный статус VPN: выключен"
@@ -1562,16 +1618,20 @@ reconnect_happ_vpn() {
   fi
   if is_tg_bot_enabled; then
     check_telegram_connection && tg_ok=1
+    touch_heartbeat "vpn_tg_chk"
     if [ "$tg_ok" = "0" ]; then
       # Routing/DNS over new tunnel can take a couple seconds to settle
       sleep 2.5
+      touch_heartbeat "vpn_tg_chk"
       check_telegram_connection && tg_ok=1
     fi
     if [ "$tg_ok" = "0" ]; then
       log "🌐 VPN" "Tunnel up but Telegram unreachable — force-restarting Happ..."
       alog_tagged "HAPP-SH" "tun up but TG unreachable -> force-stop $HAPP_PKG"
       run_as_root_sh "am force-stop $HAPP_PKG; sleep 1.2"
+      touch_heartbeat "vpn_re_ensure"
       happ_vpn_smart_connect "ensure"
+      touch_heartbeat "vpn_re_ensure"
       rm -f "$NET_CHECK_CACHE_FILE" "$NET_CHECK_TS_FILE" 2>/dev/null
       sleep 2.5
       check_telegram_connection && tg_ok=1
@@ -1745,12 +1805,36 @@ process_app_commands() {
       reload_config)
         reload_tg_credentials
         load_language
+        local _prev_rep="${REPORT_INTERVAL:-$DEFAULT_REPORT_INTERVAL}"
         REPORT_INTERVAL=$(cat "$STATE_INTERVAL" 2>/dev/null | grep -o '[0-9]*' | head -n 1)
         [ -z "$REPORT_INTERVAL" ] && REPORT_INTERVAL=$DEFAULT_REPORT_INTERVAL
         [ "$REPORT_INTERVAL" -lt 60 ] && REPORT_INTERVAL=60
+        if [ "$REPORT_INTERVAL" != "$_prev_rep" ]; then
+          NEXT_REPORT=$(( $(date +%s) + REPORT_INTERVAL ))
+          printf '%s\n' "$NEXT_REPORT" > "$DASHBOARD_NEXT_REPORT_FILE" 2>/dev/null
+        fi
         NET_FAIL_COUNT=0
         SAFE_NET_FAIL_COUNT=0
         emit_app_event "INFO" "CFG" "Конфигурация обновлена" "Настройки применены"
+        ;;
+      set_report_interval)
+        local _rep_s="${arg1:-}" _now_rep
+        [ -z "$_rep_s" ] && _rep_s=$(cat "$STATE_INTERVAL" 2>/dev/null | grep -o '[0-9]*' | head -n 1)
+        echo "$_rep_s" | grep -Eq '^[0-9]+$' || _rep_s=$DEFAULT_REPORT_INTERVAL
+        [ "$_rep_s" -lt 60 ] && _rep_s=60
+        REPORT_INTERVAL=$_rep_s
+        mkdir -p "$SETTINGS_DIR" 2>/dev/null
+        printf '%s\n' "$REPORT_INTERVAL" > "$STATE_INTERVAL" 2>/dev/null
+        _now_rep=$(date +%s)
+        NEXT_REPORT=$((_now_rep + REPORT_INTERVAL))
+        printf '%s\n' "$NEXT_REPORT" > "$DASHBOARD_NEXT_REPORT_FILE" 2>/dev/null
+        emit_app_event "INFO" "REPORT_CFG" "Интервал отчётов обновлён" "Каждые $(format_seconds "$REPORT_INTERVAL")"
+        ;;
+      send_report)
+        generate_report
+        ;;
+      send_report_tg_only)
+        should_send_tg_notify && tg_status_menu
         ;;
       pause)
         touch "$PAUSE_FILE" 2>/dev/null
@@ -1936,13 +2020,21 @@ process_app_commands() {
 # ==============================================================================
 check_telegram_connection() {
   local resp
-  resp=$(curl -s --connect-timeout 5 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+  if command -v timeout >/dev/null 2>&1; then
+    resp=$(timeout 12 curl -s --connect-timeout 5 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+  else
+    resp=$(curl -s --connect-timeout 5 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+  fi
   if echo "$resp" | grep -q '"ok":true'; then
     echo "1" > "$NET_CHECK_CACHE_FILE"; date +%s > "$NET_CHECK_TS_FILE"
     rm -f "$TG_LAST_ERR_FILE" 2>/dev/null
     return 0
   fi
-  resp=$(curl -s --connect-timeout 5 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+  if command -v timeout >/dev/null 2>&1; then
+    resp=$(timeout 12 curl -s --connect-timeout 5 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+  else
+    resp=$(curl -s --connect-timeout 5 -m 8 "https://api.telegram.org/bot$TG_TOKEN/getMe" 2>/dev/null)
+  fi
   if echo "$resp" | grep -q '"ok":true'; then
     echo "1" > "$NET_CHECK_CACHE_FILE"; date +%s > "$NET_CHECK_TS_FILE"
     rm -f "$TG_LAST_ERR_FILE" 2>/dev/null
@@ -2527,12 +2619,22 @@ disable_screen_off() {
 is_screen_on() {
   local dump=""
   if command -v dumpsys >/dev/null 2>&1; then
-    dump=$(dumpsys power 2>/dev/null)
-    [ -z "$dump" ] && dump=$(dumpsys display 2>/dev/null)
+    if command -v timeout >/dev/null 2>&1; then
+      dump=$(timeout 4 dumpsys power 2>/dev/null)
+      [ -z "$dump" ] && dump=$(timeout 4 dumpsys display 2>/dev/null)
+    else
+      dump=$(dumpsys power 2>/dev/null)
+      [ -z "$dump" ] && dump=$(dumpsys display 2>/dev/null)
+    fi
   fi
   if [ -z "$dump" ] && command -v su >/dev/null 2>&1; then
-    dump=$(su -c "dumpsys power" 2>/dev/null)
-    [ -z "$dump" ] && dump=$(su -c "dumpsys display" 2>/dev/null)
+    if command -v timeout >/dev/null 2>&1; then
+      dump=$(timeout 4 su -c "dumpsys power" 2>/dev/null)
+      [ -z "$dump" ] && dump=$(timeout 4 su -c "dumpsys display" 2>/dev/null)
+    else
+      dump=$(su -c "dumpsys power" 2>/dev/null)
+      [ -z "$dump" ] && dump=$(su -c "dumpsys display" 2>/dev/null)
+    fi
   fi
   if [ -n "$dump" ]; then
     if echo "$dump" | grep -qiE 'mWakefulness=(Awake|Dreaming)|Display Power: state=ON|mHoldingDisplaySuspendBlocker=true'; then
@@ -3508,7 +3610,11 @@ try_battery_nonroot() {
       echo "$val" | grep -Eq '^[0-9]+$' && { echo "$val"; return 0; }
     fi
   done
-  bat=$(dumpsys battery 2>/dev/null | grep -i "level:" | head -n 1 | grep -o "[0-9]*" | head -n 1 | tr -d ' \r\n')
+  if command -v timeout >/dev/null 2>&1; then
+    bat=$(timeout 4 dumpsys battery 2>/dev/null | grep -i "level:" | head -n 1 | grep -o "[0-9]*" | head -n 1 | tr -d ' \r\n')
+  else
+    bat=$(dumpsys battery 2>/dev/null | grep -i "level:" | head -n 1 | grep -o "[0-9]*" | head -n 1 | tr -d ' \r\n')
+  fi
   echo "$bat" | grep -Eq '^[0-9]+$' && { echo "$bat"; return 0; }
   return 1
 }
@@ -3527,7 +3633,11 @@ try_charging_nonroot() {
       [ "$val" = "1" ] && { echo "1"; return 0; }
     fi
   done
-  out=$(dumpsys battery 2>/dev/null)
+  if command -v timeout >/dev/null 2>&1; then
+    out=$(timeout 4 dumpsys battery 2>/dev/null)
+  else
+    out=$(dumpsys battery 2>/dev/null)
+  fi
   if [ -n "$out" ]; then
     if echo "$out" | grep -Eiq 'AC powered: true|USB powered: true|Wireless powered: true|status: (2|5)'; then echo "1"
     else echo "0"; fi
@@ -4568,7 +4678,7 @@ build_status_keyboard() {
     "$(json_escape "$(T btn_refresh)")" "$(json_escape "$(T btn_back_menu)")"
 }
 build_status_text() {
-  local BAT CHARGING NOW UPTIME H M BAT_TEXT q bots_info idx b b_status cur_rep rep_str TEXT
+  local BAT CHARGING NOW UPTIME H M BAT_TEXT q bots_info idx b b_status cur_rep rep_str TEXT nl=$'\n'
   BAT=$(get_battery_level_force); CHARGING=$(get_charging_status_force)
   NOW=$(date +%s); UPTIME=$((NOW - START_TIME)); H=$((UPTIME/3600)); M=$(((UPTIME%3600)/60))
   if [ "$BAT" = "unknown" ]; then BAT_TEXT="?"; else BAT_TEXT="${BAT}%"; fi
@@ -4578,20 +4688,22 @@ build_status_text() {
     if is_bot_enabled "$b"; then b_status="🟢"; else b_status="🔴"; fi
     local count=0 bid
     for bid in $(get_bot_batches "$b"); do count=$((count + 1)); done
-    bots_info="${bots_info}${idx}) ${b_status} $(get_bot_icon "$b") $(get_bot_name "$b") [📦${count}]\n"
+    bots_info="${bots_info}${idx}) ${b_status} $(get_bot_icon "$b") $(get_bot_name "$b") [📦${count}]${nl}"
     for bid in $(get_bot_batches "$b"); do
-      bots_info="${bots_info}$(format_batch_line "$b" "$bid")\n"
+      bots_info="${bots_info}$(format_batch_line "$b" "$bid")${nl}"
     done
     idx=$((idx + 1))
   done
+  [ -z "$bots_info" ] && { [ "$FARM_LANG" = "EN" ] && bots_info="(no bots)${nl}" || bots_info="(ботов нет)${nl}"; }
   cur_rep=$(cat "$STATE_INTERVAL" 2>/dev/null | grep -o '[0-9]*' | head -n 1); [ -z "$cur_rep" ] && cur_rep=$DEFAULT_REPORT_INTERVAL
+  [ "$cur_rep" -lt 60 ] 2>/dev/null && cur_rep=60
   rep_str=$(format_seconds "$cur_rep")
   if [ "$FARM_LANG" = "EN" ]; then
-    TEXT="$(T status_title) ($FARM_VERSION_FULL)\n🔋 Battery: $BAT_TEXT\n⏱ Uptime: ${H}h ${M}m\n🔔 Report: ${rep_str}\n📁 $DATA_ROOT\n\n📋 Queue:\n$bots_info"
+    TEXT="$(T status_title) ($FARM_VERSION_FULL)${nl}🔋 Battery: $BAT_TEXT${nl}⏱ Uptime: ${H}h ${M}m${nl}🔔 Report: ${rep_str}${nl}📁 $DATA_ROOT${nl}${nl}📋 Queue:${nl}${bots_info%${nl}}"
   else
-    TEXT="$(T status_title) ($FARM_VERSION_FULL)\n🔋 Батарея: $BAT_TEXT\n⏱ Аптайм: ${H}ч ${M}м\n🔔 Частота отчетов: ${rep_str}\n📁 $DATA_ROOT\n\n📋 Очередь:\n$bots_info"
+    TEXT="$(T status_title) ($FARM_VERSION_FULL)${nl}🔋 Батарея: $BAT_TEXT${nl}⏱ Аптайм: ${H}ч ${M}м${nl}🔔 Частота отчетов: ${rep_str}${nl}📁 $DATA_ROOT${nl}${nl}📋 Очередь:${nl}${bots_info%${nl}}"
   fi
-  echo "$BAT" | grep -Eq '^[0-9]+$' && [ "$BAT" -le 5 ] && TEXT="$TEXT\n$(T critical_battery)"
+  echo "$BAT" | grep -Eq '^[0-9]+$' && [ "$BAT" -le 5 ] && TEXT="${TEXT}${nl}$(T critical_battery)"
   printf '%s' "$TEXT"
 }
 tg_status_menu() { tg_send_with_km "$(build_status_text)" "$(build_status_keyboard)"; }
@@ -4713,8 +4825,45 @@ build_logs_keyboard() {
 tg_logs_menu() { tg_send_with_km "$(build_logs_text)" "$(build_logs_keyboard)"; }
 tg_edit_logs_menu() { rm -f "$BOT_CFG_VIEW_FILE" "$CMDS_VIEW_FILE" 2>/dev/null; tg_edit_text_km "$1" "$(build_logs_text)" "$(build_logs_keyboard)"; }
 
-# Auto reports send NEW message
-generate_report() { log "📊 REPORT" "Auto status report."; emit_app_event "INFO" "REPORT" "Плановый отчёт" "Статус фермы обновлён"; should_send_tg_notify && tg_status_menu; }
+save_status_report_record() {
+  local title="$1" body="$2" ts eid line sz
+  ts=${EPOCHSECONDS:-$(date +%s)}
+  APP_EVENT_SEQ=$(( (APP_EVENT_SEQ + 1) % 1000 ))
+  eid=$(( ts * 1000 + APP_EVENT_SEQ ))
+  mkdir -p "$LOG_DIR" 2>/dev/null
+  if command -v jq >/dev/null 2>&1; then
+    line=$(jq -cn --argjson id "$eid" --argjson ts "$ts" --arg title "$title" --arg body "$body" '{id:$id,ts:$ts,title:$title,body:$body}' 2>/dev/null)
+  else
+    line=""
+  fi
+  if [ -z "$line" ]; then
+    title=$(printf '%s' "$title" | tr '\r\n\t' '   ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+    body=$(printf '%s' "$body" | awk 'BEGIN{ORS=""} NR>1{printf "\\n"} {gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); gsub(/\r/,""); gsub(/\t/,"  "); print}' 2>/dev/null)
+    line="{\"id\":$eid,\"ts\":$ts,\"title\":\"$title\",\"body\":\"$body\"}"
+  fi
+  printf '%s\n' "$line" >> "$STATUS_REPORTS_FILE" 2>/dev/null
+  if [ -f "$STATUS_REPORTS_FILE" ]; then
+    sz=$(wc -c < "$STATUS_REPORTS_FILE" 2>/dev/null | tr -d ' ')
+    if [ "${sz:-0}" -gt 262144 ] 2>/dev/null; then
+      tail -n 100 "$STATUS_REPORTS_FILE" > "${STATUS_REPORTS_FILE}.tmp" 2>/dev/null && mv -f "${STATUS_REPORTS_FILE}.tmp" "$STATUS_REPORTS_FILE" 2>/dev/null
+    fi
+  fi
+}
+
+# Auto reports send NEW message + full report to Android system notification & Reports log
+generate_report() {
+  local rep_text rep_title
+  log "📊 REPORT" "Auto status report."
+  rep_text=$(build_status_text)
+  if [ "$FARM_LANG" = "EN" ]; then
+    rep_title="📊 Farm Status ($FARM_VERSION)"
+  else
+    rep_title="📊 Статус фермы ($FARM_VERSION)"
+  fi
+  save_status_report_record "$rep_title" "$rep_text"
+  emit_app_event "INFO" "REPORT" "$rep_title" "$rep_text"
+  should_send_tg_notify && tg_status_menu
+}
 
 # ==============================================================================
 # UPDATE FEATURE VALIDATION
@@ -5278,7 +5427,7 @@ run_self_diagnostics() {
 # ==============================================================================
 # LOW BATTERY
 # ==============================================================================
-LOW_BAT_COOLDOWN=120
+LOW_BAT_COOLDOWN=600
 check_low_battery() {
   local bat ch now last
   bat=$(try_battery_nonroot 2>/dev/null)
@@ -6381,8 +6530,12 @@ if [ "$1" != "--core" ]; then
         [ -f "$RUNNING_LOCK" ] && read -r lock_ts < "$RUNNING_LOCK" 2>/dev/null
         lock_ts="${lock_ts//[^0-9]/}"
         if [ -n "$lock_ts" ] && [ $((now_ts - lock_ts)) -lt 350 ]; then continue; fi
-        log_error E06 "core PID=$CORE_PID hung $((now_ts - hb_ts))s"
+        local _hung_st=""
+        [ -f "$CORE_STAGE_FILE" ] && _hung_st=$(cat "$CORE_STAGE_FILE" 2>/dev/null | tr -d '\r\n')
+        log_error E06 "core PID=$CORE_PID hung $((now_ts - hb_ts))s stage=${_hung_st:-unknown}"
         echo "$now_ts" > "$WATCHDOG_KILL_MARKER"
+        kill -TERM "$CORE_PID" 2>/dev/null
+        sleep 1.5
         kill -9 "$CORE_PID" 2>/dev/null
         sleep 1; break
       fi
@@ -6452,17 +6605,18 @@ REPORT_INTERVAL=$(cat "$STATE_INTERVAL" 2>/dev/null | grep -o '[0-9]*' | head -n
 [ -z "$REPORT_INTERVAL" ] && REPORT_INTERVAL=$DEFAULT_REPORT_INTERVAL
 if [ "$REPORT_INTERVAL" -lt 60 ]; then REPORT_INTERVAL=60; log_error E20; fi
 NEXT_REPORT=$(( $(date +%s) + REPORT_INTERVAL ))
+printf '%s\n' "$NEXT_REPORT" > "$DASHBOARD_NEXT_REPORT_FILE" 2>/dev/null
 for b in $(known_bot_ids); do
   for batch in $(get_bot_batches "$b"); do get_batch_target "$b" "$batch" >/dev/null; done
 done
 log "🚀 CORE" "Engine started ($FARM_VERSION) — clean log mode" 
 
 sleep 1
-should_send_tg_notify && tg_status_menu
+generate_report
 
 while true; do
   LOOP_TS=$(date +%s); NOW=$LOOP_TS
-  date +%s > "$HEARTBEAT_FILE" 2>/dev/null
+  touch_heartbeat "loop_start"
   LOOP_COUNTER=$((LOOP_COUNTER + 1))
 
   check_autostart_resume
@@ -6527,15 +6681,19 @@ while true; do
   fi
 
   if [ "$NOW" -ge "$NEXT_REPORT" ]; then
+    touch_heartbeat "report"
     generate_report
     REPORT_INTERVAL=$(cat "$STATE_INTERVAL" 2>/dev/null | grep -o '[0-9]*' | head -n 1)
     [ -z "$REPORT_INTERVAL" ] && REPORT_INTERVAL=$DEFAULT_REPORT_INTERVAL
     [ "$REPORT_INTERVAL" -lt 60 ] && REPORT_INTERVAL=60
     NEXT_REPORT=$((NOW + REPORT_INTERVAL))
+    printf '%s\n' "$NEXT_REPORT" > "$DASHBOARD_NEXT_REPORT_FILE" 2>/dev/null
   fi
 
+  touch_heartbeat "app_cmds"
   process_app_commands
   if [ $((LOOP_COUNTER % 15)) -eq 0 ] && ! is_farm_paused && is_happ_vpn_enabled && [ ! -f "$RUNNING_LOCK" ]; then
+    touch_heartbeat "vpn_check"
     if ! is_happ_vpn_active; then
       reconnect_happ_vpn 0 || true
     fi
@@ -6557,12 +6715,21 @@ while true; do
 
   UPDATES=""; TEXT=""; CB=""; CB_ID=""; CB_MSG_ID=""; DOC_ID=""; DOC_NAME=""; CAPTION=""
   OFFSET=$(cat "$OFFSET_FILE" 2>/dev/null | grep -o '[0-9]*' | head -n 1); [ -z "$OFFSET" ] && OFFSET=0
-  UPDATES=$(curl -s --connect-timeout 4 -m $((POLL_WAIT + 10)) "https://api.telegram.org/bot$TG_TOKEN/getUpdates?offset=$OFFSET&limit=1&timeout=$POLL_WAIT" 2>/dev/null)
-  date +%s > "$HEARTBEAT_FILE" 2>/dev/null
+  touch_heartbeat "tg_poll"
+  if command -v timeout >/dev/null 2>&1; then
+    UPDATES=$(timeout $((POLL_WAIT + 14)) curl -s --connect-timeout 4 -m $((POLL_WAIT + 10)) "https://api.telegram.org/bot$TG_TOKEN/getUpdates?offset=$OFFSET&limit=1&timeout=$POLL_WAIT" 2>/dev/null)
+  else
+    UPDATES=$(curl -s --connect-timeout 4 -m $((POLL_WAIT + 10)) "https://api.telegram.org/bot$TG_TOKEN/getUpdates?offset=$OFFSET&limit=1&timeout=$POLL_WAIT" 2>/dev/null)
+  fi
+  touch_heartbeat "tg_poll_done"
   echo "$UPDATES" | grep -q '"ok":true' || {
     if ! is_farm_paused; then
-      UPDATES=$(curl -s --connect-timeout 4 -m $((POLL_WAIT + 10)) "https://api.telegram.org/bot$TG_TOKEN/getUpdates?offset=$OFFSET&limit=1&timeout=$POLL_WAIT" 2>/dev/null)
-      date +%s > "$HEARTBEAT_FILE" 2>/dev/null
+      if command -v timeout >/dev/null 2>&1; then
+        UPDATES=$(timeout $((POLL_WAIT + 14)) curl -s --connect-timeout 4 -m $((POLL_WAIT + 10)) "https://api.telegram.org/bot$TG_TOKEN/getUpdates?offset=$OFFSET&limit=1&timeout=$POLL_WAIT" 2>/dev/null)
+      else
+        UPDATES=$(curl -s --connect-timeout 4 -m $((POLL_WAIT + 10)) "https://api.telegram.org/bot$TG_TOKEN/getUpdates?offset=$OFFSET&limit=1&timeout=$POLL_WAIT" 2>/dev/null)
+      fi
+      touch_heartbeat "tg_poll_done2"
     fi
   }
   if ! echo "$UPDATES" | grep -q '"ok":true'; then
@@ -6745,6 +6912,7 @@ while true; do
           NEW_REP=$(parse_interval_any "$VAL")
           if [ "$NEW_REP" -ge 60 ]; then
             echo "$NEW_REP" > "$STATE_INTERVAL"; REPORT_INTERVAL=$NEW_REP; NEXT_REPORT=$((NOW + NEW_REP))
+            printf '%s\n' "$NEXT_REPORT" > "$DASHBOARD_NEXT_REPORT_FILE" 2>/dev/null
             tg_send "$(T report_interval_set) $(format_seconds "$NEW_REP")."
           else tg_send "$(T hint_rep)"; fi ;;
         /interval[0-9]*)
@@ -6901,6 +7069,7 @@ while true; do
           if echo "$VAL" | grep -Eq '^[0-9]+$'; then
             [ "$VAL" -lt 60 ] && { VAL=60; log_error E20; }
             echo "$VAL" > "$STATE_INTERVAL"; REPORT_INTERVAL=$VAL; NEXT_REPORT=$((NOW + REPORT_INTERVAL))
+            printf '%s\n' "$NEXT_REPORT" > "$DASHBOARD_NEXT_REPORT_FILE" 2>/dev/null
             tg_edit_reports_menu "$CB_MSG_ID"
           fi ;;
         rbidx_*) IDX="${CB#rbidx_}"; rollback_by_index "$IDX" ;;

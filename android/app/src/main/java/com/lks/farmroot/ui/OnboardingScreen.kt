@@ -256,6 +256,15 @@ fun OnboardingScreen(
                                 }
                             }
 
+                            OsBrainSelectorCard(
+                                vm = vm,
+                                theme = theme,
+                                settings = settings,
+                                isEn = isEn,
+                                isFarm = chosenRole == DeviceRole.FARM,
+                                reinstallOnSelect = chosenRole == DeviceRole.FARM && snapshot.scriptInstalled
+                            )
+
                             if (chosenRole == DeviceRole.FARM) {
                                 DcsCard(theme = theme) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -585,6 +594,89 @@ fun OnboardingScreen(
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 14.sp,
                     maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun OsBrainSelectorCard(
+    vm: FarmViewModel,
+    theme: DcsThemeSpec,
+    settings: UiSettingsState,
+    isEn: Boolean,
+    isFarm: Boolean,
+    reinstallOnSelect: Boolean = true
+) {
+    val autoRecommended = remember { RomOptimizer.recommendedOsBrain() }
+    val activeBrain = settings.effectiveOsBrain
+    val autoLabel = if (autoRecommended == OsBrainMode.COLOROS) "ColorOS / Oplus" else "AOSP / Stock"
+
+    DcsCard(theme = theme) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ColorOsIconBadge(CosIcon.SHIELD, size = 22.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isEn) "OS Engine Brain Mode" else "Режим движка и логики ОС",
+                        color = theme.text,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = if (isEn) {
+                            "Auto-detected: $autoLabel · Active: ${if (activeBrain == OsBrainMode.COLOROS) "ColorOS" else "AOSP (NABL4)"}"
+                        } else {
+                            "Автоопределено: $autoLabel · Активно: ${if (activeBrain == OsBrainMode.COLOROS) "ColorOS" else "AOSP (NABL4)"}"
+                        },
+                        color = theme.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                val options = listOf(
+                    OsBrainMode.AUTO to (if (isEn) "Auto" else "Авто"),
+                    OsBrainMode.AOSP to "AOSP (NABL4)",
+                    OsBrainMode.COLOROS to "ColorOS"
+                )
+                options.forEach { (mode, label) ->
+                    DcsGlowChip(
+                        text = label,
+                        selected = settings.osBrainMode == mode,
+                        theme = theme,
+                        onClick = { vm.setOsBrainMode(mode, reinstallScript = reinstallOnSelect) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Surface(shape = RoundedCornerShape(12.dp), color = theme.surface2, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = if (activeBrain == OsBrainMode.COLOROS) {
+                        if (isEn) {
+                            "ColorOS brain: ColorOS 16 / KernelSU Next Termux bootstrap, DirectBoot/service.d armor, dynamic Happ VPN, curl/watchdog timeouts + V2.9.3.26 reports."
+                        } else if (isFarm) {
+                            "Мозг ColorOS: адаптация под ColorOS 16 / KernelSU Next (Termux, service.d, автопоиск Happ VPN, таймауты watchdog) + полные отчёты V2.9.3.26."
+                        } else {
+                            "Режим ColorOS выбран. Скрипт настраивается на стороне устройства-фермы."
+                        }
+                    } else {
+                        if (isEn) {
+                            "AOSP brain: original NABL4 engine & system logic for AOSP / RisingOS / LineageOS + UI speed & V2.9.3.26 system reports."
+                        } else if (isFarm) {
+                            "Мозг AOSP: оригинальный движок и системная логика 4-й сборки (NABL4) для AOSP / RisingOS / LineageOS + исправления UI и полных отчётов."
+                        } else {
+                            "Режим AOSP (NABL4) выбран. Скрипт настраивается на стороне устройства-фермы."
+                        }
+                    },
+                    color = theme.muted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.5.sp,
+                    modifier = Modifier.padding(10.dp)
                 )
             }
         }

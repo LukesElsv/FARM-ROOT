@@ -370,6 +370,7 @@ fun PopupOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .dcsLayerBlocker(layer = 1)
                             .graphicsLayer {
                                 translationX = animDragX
                                 alpha = (1f - kotlin.math.abs(animDragX) / (dismissPx * 2.2f)).coerceIn(0.15f, 1f)
@@ -714,7 +715,8 @@ fun DcsDrawerContent(
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { onSelectLanguage(lang) },
+                            .clip(RoundedCornerShape(10.dp))
+                            .dcsTileTouchGlow(cornerRadius = 10.dp) { onSelectLanguage(lang) },
                         shape = RoundedCornerShape(10.dp),
                         color = if (active) theme.surface else Color.Transparent,
                         shadowElevation = if (active) 2.dp else 0.dp
@@ -909,71 +911,63 @@ fun InfoModalDialog(
         if (isEn) {
             listOf(
                 InfoBulletItem(
-                    "NABL9 · Instant UI, Auto-Engine Launch & Boot/Doze Armor",
-                    "Instant optimistic bot/switch UI + cached RomProfile & single snapshot pass, automatic script start on Farm launch & Resume (cgroup-detached), root service.d + DirectBoot autostart, WifiLock + SPECIAL_USE FGS + standby-bucket active, and Power-button safe VPN heal."
+                    "NABL14 · Hidden-Tab Touch Fix & Clear Release Summary",
+                    "Fixed an issue where scrolling inside another section (such as System) could trigger hidden buttons from the Home dashboard. Updated this window to compare against the latest GitHub release (NABL9) in plain language."
                 ),
                 InfoBulletItem(
-                    "ColorOS 16 / Android 16 Adaptation + Full AOSP Compatibility (NABL9 vs NABL4)",
-                    "Adapted for ColorOS 16 (OnePlus/Oppo, KernelSU Next) while keeping full support for AOSP, RisingOS, LineageOS, MIUI, and Magisk/APatch."
+                    "NABL13 · Two Independent Modes for AOSP and ColorOS",
+                    "Separated app system behavior and automation engines into two independent branches: the classic tested NABL4 base for AOSP / RisingOS / LineageOS, and a dedicated ColorOS 16 adaptation for Oppo / OnePlus / Realme. Detected automatically during initial setup with a manual switcher in the Wizard and System tab."
                 ),
                 InfoBulletItem(
-                    "One-Tap Root Permissions & Startup Crash Guard",
-                    "Fixed startup EACCES crash when All Files Access is not granted yet, added 1-tap Root permission grant (pm grant + appops + Doze whitelist), and fixed ColorOS 16 StartupAppListActivity launch via root."
+                    "NABL12 · Section Sliding, Fluid Drawer & Single-Tap Tabs",
+                    "Restored smooth finger-sliding across the bottom section dock and side settings drawer items, fixed the frozen side drawer so swipe open/close works freely, and fixed double-tap section switching."
                 ),
                 InfoBulletItem(
-                    "Clean Termux Bootstrap & No LD_LIBRARY_PATH Conflict",
-                    "Auto-initializes Termux, installs bash/curl/jq/coreutils as Termux UID with inet group (3003) and AOSP Magisk fallback, and unsets LD_LIBRARY_PATH so Termux libraries never break Android uiautomator/am/cmd."
+                    "NABL11 · Freeze-Free UI, Full Report Form & Engine Stability",
+                    "Eliminated 1–4 second interface freezes, guaranteed the full multi-line status report form (as in V2.9.3.26) inside Logs -> Reports, and added hang protection so the core engine does not stall or get killed on dead VPN connections."
                 ),
                 InfoBulletItem(
-                    "Dynamic Happ VPN Detection (ColorOS + AOSP)",
-                    "Auto-detects su.happ.proxyutility, com.happ.proxyutility, and com.happproxy with dynamic launcher resolution, /proc/net/dev tun check, adaptive wm size taps, and screenshot ring verification."
+                    "NABL10 · Layered Navigation, Report Timers & System Report Alerts",
+                    "Sped up section rendering, isolated touches on the bottom bar and popups from buttons underneath, fixed quick presets for report intervals, added full status reports straight to Android system notifications (even without Telegram), and added the Reports tab at the top of Logs."
                 ),
                 InfoBulletItem(
-                    "Reliable Telegram Send & Cyrillic Deep-Link Fallback",
-                    "Fixed Send button overlap (taps right edge outside EditText), refreshes coordinates after keyboard appears, fixes uiautomator --compressed timeouts, and re-fires tg://resolve for non-ASCII commands."
+                    "NABL9 · Current Public GitHub Baseline",
+                    "Previous published release featuring one-tap Root permissions, automatic engine start, boot autostart, background sleep/Doze protection, power-button safety, instant UI updates (RS), and Happ VPN / Telegram automation."
                 ),
                 InfoBulletItem(
-                    "Clean Log Tab Scroll, Drawer Layer Isolation & App-Only Diag",
-                    "Fixed LogsScreen horizontal tab scrolling (disabled slide-glow intercept on log tabs only), isolated Navigation Drawer touch layer so background buttons can never trigger through it, fixed false E04 when TG bot is disabled, and auto-reopens Onboarding on Role switch."
-                ),
-                InfoBulletItem(
-                    "versionCode 303107 -> 303112 (versionName 3.03.100)",
-                    "Clean upgrade over NABL4 (303107) and NABL8 (303111), keeping Multi-Admin BT/Wi-Fi link, Version Sync, Quiet Mode, and RS UI speed."
+                    "Smooth Update & Multi-Admin Support",
+                    "Installs cleanly over NABL9 and earlier builds without losing bots or settings, keeping dual Bluetooth/Wi-Fi Multi-Admin control, over-the-air updates, and Quiet Mode."
                 )
             )
         } else {
             listOf(
                 InfoBulletItem(
-                    "NABL9 · Мгновенный отклик, автостарт скрипта и защита от сна",
-                    "Мгновенный отклик кнопок и свитчей (оптимистичный UI + кэш getprop и единый снимок), автозапуск скрипта сразу при старте фермы и кнопке «Запустить», автозапуск ОС через /data/adb/service.d и DirectBoot, броня SPECIAL_USE + WifiLock + standby-bucket, и защита кнопки питания от ложного пробуждения."
+                    "NABL14 · Защита от нажатий со скрытых вкладок и понятное сравнение",
+                    "Исправлена ошибка, из-за которой в разделе «Система» при прокрутке могли случайно срабатывать кнопки с главной панели («Запустить цикл», «Сбросить таймеры»). Сравнение в окне «О программе» теперь ведётся с последней выложенной сборкой на GitHub (NABL9) и описано простым языком."
                 ),
                 InfoBulletItem(
-                    "Адаптация под ColorOS 16 / Android 16 + полная совместимость с AOSP (NABL9 vs NABL4)",
-                    "Адаптировано под ColorOS 16 (OnePlus/Oppo, KernelSU Next) с сохранением всех зависимостей и прежней логики для AOSP, RisingOS, LineageOS, MIUI и Magisk/APatch."
+                    "NABL13 · Два независимых режима под AOSP и ColorOS",
+                    "Логика приложения и скрипта разделена на два отдельных мозга: классическая проверенная основа 4-й сборки (NABL4) для чистых систем (AOSP, RisingOS, LineageOS) и адаптация под ColorOS 16 (Oppo, OnePlus, Realme). При первой настройке система выбирается автоматически, а при необходимости переключается вручную в мастере или в разделе «Система» — при этом ставится нужный движок."
                 ),
                 InfoBulletItem(
-                    "Выдача всех прав через Root и защита от падения на старте",
-                    "Устранён вылет EACCES при отсутствии доступа ко всем файлам на старте, добавлена выдача всех прав в 1 нажатие через Root (pm grant + appops + Doze whitelist) и открытие автозапуска ColorOS 16."
+                    "NABL12 · Слайдинг по разделам и меню, живой свайп шторки и 1 нажатие",
+                    "Вернули плавное перелистывание пальцем по кнопкам нижней панели разделов и по пунктам бокового бутерброд-меню, разморозили свайп открытия и закрытия меню, и убрали ошибку, из-за которой в раздел приходилось нажимать два раза."
                 ),
                 InfoBulletItem(
-                    "Чистый запуск Termux без конфликта LD_LIBRARY_PATH",
-                    "Добавлены автоинициализация Termux, установка bash/curl/jq/coreutils от UID Termux с группой inet (3003) и фолбэком для AOSP, а также сброс LD_LIBRARY_PATH, чтобы библиотеки Termux не ломали uiautomator/am/cmd."
+                    "NABL11 · Мгновенная работа без подвисаний, полная форма отчётов и стабильность ядра",
+                    "Устранены долгие задержки интерфейса (логирование переведено в фон без тормозов экрана и Bluetooth), в разделе «Логи → Отчёты» всегда отображается полная форма отчёта статуса (как в V2.9.3.26), а движок защищён от зависаний при обрыве VPN и лишних перезапусков."
                 ),
                 InfoBulletItem(
-                    "Динамическое определение Happ VPN (ColorOS + AOSP)",
-                    "Автопоиск пакета su.happ.proxyutility, com.happ.proxyutility и com.happproxy, динамический запуск Activity, проверка tun через /proc/net/dev, адаптивные координаты wm size и проверка кольца по скриншоту."
+                    "NABL10 · Изоляция слоёв, пресеты отчётов и отчёты прямо в систему",
+                    "Ускорен интерфейс вкладок, разделены слои касаний («бутерброд») между панелью разделов, уведомлениями и экраном, исправлены выбор интервала и таймер до следующего отчёта, настроена отправка полного статуса прямо в уведомления Android (даже без Telegram), а сверху в «Логах» появился отдельный пункт «Отчёты»."
                 ),
                 InfoBulletItem(
-                    "Надёжная отправка в Telegram и кириллица",
-                    "Исправлен промах по кнопке отправки из-за перекрытия с EditText (тап по правому краю), пересчёт координат после открытия клавиатуры, фикс таймаутов uiautomator и повтор tg://resolve для кириллицы."
+                    "NABL9 · Актуальная базовая сборка на GitHub",
+                    "Последний выложенный релиз на GitHub: выдача прав в 1 нажатие, автозапуск движка при старте и после перезагрузки, защита от усыпления в фоне, безопасная кнопка питания, мгновенный отклик интерфейса (RS) и стабильная работа Happ VPN и Telegram."
                 ),
                 InfoBulletItem(
-                    "Плавный скролл вкладок логов, изоляция меню и чистая диагностика",
-                    "Убран перехват свечения/слайда на панели вкладок логов (теперь скроллится плавно), изолированы касания выдвижного меню-бутерброда от нижних кнопок, исправлена ложная E04 без TG-бота и добавлен авто-мастер при смене роли."
-                ),
-                InfoBulletItem(
-                    "versionCode 303107 -> 303112 (версия 3.03.100)",
-                    "Устанавливается поверх NABL4 (303107) и NABL8 (303111), сохраняя мульти-админ по BT/Wi-Fi, синхронизацию APK, тихий режим и ускорение RS."
+                    "Обновление без потери данных",
+                    "Устанавливается поверх NABL9 и прошлых сборок с сохранением всех ботов и настроек, сохраняя связь нескольких админов по Bluetooth и Wi-Fi, синхронизацию версий и тихий режим."
                 )
             )
         }
@@ -1052,8 +1046,8 @@ fun InfoModalDialog(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "NABL9 · RS",
-                                color = if (theme.isDark) Color.White else theme.text,
+                                text = "NABL14 · RS",
+                                color = theme.text,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
                             )
@@ -1065,9 +1059,9 @@ fun InfoModalDialog(
 
                     Text(
                         text = if (isEn) {
-                            "FARM-ROOT V3.03.100 (NABL9 · RS) is a dual-device automation platform combining the Termux macro engine with a native Jetpack Compose controller for Farm (root) and Admin (non-root) over Bluetooth and Wi-Fi."
+                            "FARM-ROOT V3.03.100 (NABL14 · RS) is a dual-device automation platform combining the Termux macro engine with a native Jetpack Compose controller for Farm (root) and Admin (non-root) over Bluetooth and Wi-Fi."
                         } else {
-                            "FARM-ROOT V3.03.100 (NABL9 · RS) — единая система автоматизации Telegram-ботов, объединяющая обновлённый движок Termux и нативное Android-приложение в стиле DCS V11.90 для телефона-фермы (root) и админского устройства (без root)."
+                            "FARM-ROOT V3.03.100 (NABL14 · RS) — единая система автоматизации Telegram-ботов, объединяющая обновлённый движок Termux и нативное Android-приложение для телефона-фермы (root) и админского устройства (без root)."
                         },
                         color = theme.text,
                         fontSize = 13.sp,
@@ -1092,12 +1086,12 @@ fun InfoModalDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (isEn) {
-                                        "What's New in V3.03.100 (NABL9 · RS) vs NABL4"
-                                    } else {
-                                        "Что нового в V3.03.100 (NABL9 · RS) vs NABL4 (GitHub)"
-                                    },
+                                    Text(
+                                        text = if (isEn) {
+                                            "What's New in V3.03.100 (NABL14 · RS) vs NABL9 (GitHub)"
+                                        } else {
+                                            "Что нового в V3.03.100 (NABL14 · RS) vs NABL9 (GitHub)"
+                                        },
                                     color = theme.accent,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 14.sp,
@@ -1358,7 +1352,7 @@ fun InfoModalDialog(
 
                     // Bottom .info-version signature
                     Text(
-                        text = "Version V3.03.100 (NABL9 · RS) BY LKS",
+                        text = "Version V3.03.100 (NABL14 · RS) BY LKS",
                         color = theme.accent.copy(alpha = 0.92f),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
@@ -1433,6 +1427,7 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
         val startPos: Offset,
         var currentPos: Offset,
         val startTargetId: String,
+        val startLayer: Int,
         var currentTargetId: String?,
         var hasSlidAcross: Boolean = false,
         var cancelledByScroll: Boolean = false
@@ -1488,12 +1483,24 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
         return a.id == b.id || sameBox(a.boundsInRoot, b.boundsInRoot)
     }
 
-    private fun hitTestBest(posInRoot: Offset, clickableOnly: Boolean): SlideTargetEntry? {
+    private fun hitTestBest(posInRoot: Offset, clickableOnly: Boolean, minLayer: Int = minActiveLayer): SlideTargetEntry? {
+        var topLayer = Int.MIN_VALUE
+        for (entry in targets.values) {
+            if (!entry.enabled) continue
+            if (entry.layer < 0 || entry.layer < minLayer) continue
+            val b = entry.boundsInRoot
+            if (!isVisibleBounds(b) || !b.contains(posInRoot)) continue
+            if (entry.layer > topLayer) {
+                topLayer = entry.layer
+            }
+        }
+        if (topLayer == Int.MIN_VALUE) return null
+
         var best: SlideTargetEntry? = null
         var bestArea = Float.MAX_VALUE
         for (entry in targets.values) {
             if (!entry.enabled) continue
-            if (entry.layer < minActiveLayer) continue
+            if (entry.layer != topLayer) continue
             if (clickableOnly && !entry.isClickable) continue
             val b = entry.boundsInRoot
             if (!isVisibleBounds(b) || !b.contains(posInRoot)) continue
@@ -1554,12 +1561,16 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
     }
 
     fun onPointerDown(pointerId: Long, posInRoot: Offset) {
-        val hit = hitTestBest(posInRoot, clickableOnly = false) ?: return
+        suppressClicksUntilMs = 0L
+        val hit = hitTestBest(posInRoot, clickableOnly = false, minLayer = minActiveLayer) ?: return
+        // Leave left screen-edge gesture free so ModalNavigationDrawer swipe-to-open is never intercepted.
+        if (minActiveLayer == 0 && hit.layer == 0 && posInRoot.x < 56f) return
         activePointerTracks[pointerId] = PointerSlideTrack(
             pointerId = pointerId,
             startPos = posInRoot,
             currentPos = posInRoot,
             startTargetId = hit.id,
+            startLayer = hit.layer,
             currentTargetId = hit.id,
             hasSlidAcross = false
         )
@@ -1572,13 +1583,13 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
         val dx = abs(posInRoot.x - track.startPos.x)
         val dy = abs(posInRoot.y - track.startPos.y)
         if (!track.hasSlidAcross) {
-            if (dy > 24f && dy > dx * 1.35f) {
+            if (dy > 16f && dy > dx * 1.15f) {
                 track.cancelledByScroll = true
                 track.currentTargetId = null
                 refreshEntryVisuals()
                 return false
             }
-            if (dx < 8f && dy < 8f) {
+            if (dx < 6f && dy < 6f) {
                 track.currentPos = posInRoot
                 return false
             }
@@ -1587,20 +1598,21 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
             if (moveDelta < 4f) return true
         }
 
-        val hit = hitTestBest(posInRoot, clickableOnly = false)
+        val effectiveMinLayer = maxOf(minActiveLayer, track.startLayer)
+        val hit = hitTestBest(posInRoot, clickableOnly = false, minLayer = effectiveMinLayer)
         val startEntry = targets[track.startTargetId]
         val prevEntry = track.currentTargetId?.let { targets[it] }
 
         if (!track.hasSlidAcross) {
-            if (hit != null && !sameLogicalTarget(hit, startEntry)) {
+            val crossedToDifferentClickable = hit != null &&
+                hit.isClickable &&
+                !sameLogicalTarget(hit, startEntry)
+            if (crossedToDifferentClickable) {
                 track.hasSlidAcross = true
-                suppressClicksUntilMs = System.currentTimeMillis() + 380L
+                suppressClicksUntilMs = System.currentTimeMillis() + 180L
                 onSlideEnterTick()
-            } else if (dx > 20f && dx > dy * 1.15f) {
-                track.hasSlidAcross = true
-                suppressClicksUntilMs = System.currentTimeMillis() + 380L
             }
-        } else if (hit != null && !sameLogicalTarget(hit, prevEntry)) {
+        } else if (hit != null && hit.isClickable && !sameLogicalTarget(hit, prevEntry)) {
             onSlideEnterTick()
         }
 
@@ -1616,17 +1628,19 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
     fun onPointerUp(pointerId: Long, posInRoot: Offset, cancelled: Boolean): Boolean {
         val track = activePointerTracks.remove(pointerId) ?: return false
         val wasSlide = !cancelled && !track.cancelledByScroll && track.hasSlidAcross
+        val effectiveMinLayer = maxOf(minActiveLayer, track.startLayer)
         val targetHit = if (wasSlide) {
-            hitTestBest(posInRoot, clickableOnly = true)
+            hitTestBest(posInRoot, clickableOnly = true, minLayer = effectiveMinLayer)
                 ?: track.currentTargetId?.let { cid ->
                     targets[cid]?.let { t ->
-                        if (t.isClickable) t else hitTestBest(t.boundsInRoot.center, clickableOnly = true)
+                        if (t.layer >= effectiveMinLayer && t.isClickable) t
+                        else hitTestBest(t.boundsInRoot.center, clickableOnly = true, minLayer = effectiveMinLayer)
                     }
                 }
         } else null
         refreshEntryVisuals()
         if (wasSlide) {
-            suppressClicksUntilMs = System.currentTimeMillis() + 320L
+            suppressClicksUntilMs = System.currentTimeMillis() + 150L
             if (targetHit != null && targetHit.enabled && targetHit.isClickable && targetHit.triggerOnSlide) {
                 targetHit.onClick()
             }
@@ -1637,6 +1651,8 @@ class SlideInteractionController(private val onSlideEnterTick: () -> Unit = {}) 
 }
 
 val LocalSlideController = compositionLocalOf<SlideInteractionController?> { null }
+private val slideTargetSeq = java.util.concurrent.atomic.AtomicLong(1L)
+private fun nextSlideTargetId(prefix: String): String = "${prefix}_${slideTargetSeq.getAndIncrement()}"
 
 @Composable
 fun SlideInteractionHost(
@@ -1688,18 +1704,55 @@ fun SlideInteractionHost(
 }
 
 @Composable
+fun Modifier.dcsLayerBlocker(layer: Int = LocalSlideLayer.current): Modifier {
+    val controller = LocalSlideController.current
+    val blockerId = remember { nextSlideTargetId("blk") }
+    val dummyState = rememberSlideTargetState()
+    val isLayerActive = layer >= 0
+
+    DisposableEffect(controller, blockerId, isLayerActive) {
+        if (!isLayerActive) controller?.unregister(blockerId)
+        onDispose {
+            controller?.unregister(blockerId)
+        }
+    }
+
+    return this
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached && isLayerActive) {
+                controller?.registerOrUpdate(
+                    id = blockerId,
+                    layer = layer,
+                    enabled = true,
+                    isClickable = false,
+                    triggerOnSlide = false,
+                    bounds = coords.boundsInRoot(),
+                    onClick = {},
+                    state = dummyState
+                )
+            } else {
+                controller?.unregister(blockerId)
+            }
+        }
+}
+
+@Composable
 fun Modifier.dcsSlideClickable(
     enabled: Boolean = true,
     triggerOnSlide: Boolean = true,
     slideState: SlideTargetState = rememberSlideTargetState(),
+    showIndication: Boolean = true,
     onClick: () -> Unit
 ): Modifier {
     val controller = LocalSlideController.current
     val slideLayer = LocalSlideLayer.current
-    val targetId = remember { "btn_${java.util.UUID.randomUUID()}" }
+    val targetId = remember { nextSlideTargetId("btn") }
     val latestOnClick by rememberUpdatedState(onClick)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isLayerActive = slideLayer >= 0
 
-    DisposableEffect(controller, targetId) {
+    DisposableEffect(controller, targetId, isLayerActive) {
+        if (!isLayerActive) controller?.unregister(targetId)
         onDispose {
             controller?.unregister(targetId)
         }
@@ -1707,12 +1760,18 @@ fun Modifier.dcsSlideClickable(
 
     return this
         .onGloballyPositioned { coords ->
-            if (coords.isAttached) {
+            if (coords.isAttached && isLayerActive) {
                 controller?.registerOrUpdate(targetId, slideLayer, enabled, isClickable = true, triggerOnSlide = triggerOnSlide, coords.boundsInRoot(), { latestOnClick() }, slideState)
+            } else {
+                controller?.unregister(targetId)
             }
         }
-        .clickable(enabled = enabled) {
-            if (controller == null || (slideLayer >= controller.minActiveLayer && !controller.consumeIfSuppressed())) {
+        .clickable(
+            interactionSource = interactionSource,
+            indication = if (showIndication) LocalIndication.current else null,
+            enabled = enabled && isLayerActive
+        ) {
+            if (isLayerActive && (controller == null || (slideLayer >= controller.minActiveLayer && !controller.consumeIfSuppressed()))) {
                 latestOnClick()
             }
         }
@@ -1753,8 +1812,14 @@ fun Modifier.dcsTrackPointerGlow(
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val changes = event.changes
             var hasPressed = false
+            val maxW = size.width.toFloat()
+            val maxH = size.height.toFloat()
             for (i in changes.indices) {
-                if (changes[i].pressed) {
+                val chg = changes[i]
+                if (chg.pressed &&
+                    chg.position.x in -4f..(maxW + 4f) &&
+                    chg.position.y in -4f..(maxH + 4f)
+                ) {
                     hasPressed = true
                     break
                 }
@@ -1842,7 +1907,8 @@ fun Modifier.dcsTileTouchGlow(
     val theme = LocalDcsTheme.current
     val controller = LocalSlideController.current
     val slideLayer = LocalSlideLayer.current
-    val tileId = remember { "tile_${java.util.UUID.randomUUID()}" }
+    val tileId = remember { nextSlideTargetId("tile") }
+    val isLayerActive = slideLayer >= 0
     val latestOnClick by rememberUpdatedState(onClick)
     val touchState = rememberTouchGlowState()
     val slideState = rememberSlideTargetState()
@@ -1860,7 +1926,8 @@ fun Modifier.dcsTileTouchGlow(
         label = "tile_glow"
     )
 
-    DisposableEffect(controller, tileId) {
+    DisposableEffect(controller, tileId, isLayerActive) {
+        if (!isLayerActive) controller?.unregister(tileId)
         onDispose {
             controller?.unregister(tileId)
         }
@@ -1868,7 +1935,7 @@ fun Modifier.dcsTileTouchGlow(
 
     return this
         .onGloballyPositioned { coords ->
-            if (coords.isAttached) {
+            if (coords.isAttached && isLayerActive) {
                 val fn = latestOnClick
                 controller?.registerOrUpdate(
                     id = tileId,
@@ -1880,6 +1947,8 @@ fun Modifier.dcsTileTouchGlow(
                     onClick = { fn?.invoke() },
                     state = slideState
                 )
+            } else {
+                controller?.unregister(tileId)
             }
         }
         .graphicsLayer {
@@ -1889,9 +1958,9 @@ fun Modifier.dcsTileTouchGlow(
         .dcsTrackPointerGlow(touchState, true)
         .dcsFingerGlowState(touchState.touches, slideState.slideTouches, alphaState, theme, cornerRadius = cornerRadius)
         .then(
-            if (onClick != null) {
+            if (onClick != null && isLayerActive) {
                 Modifier.clickable {
-                    if (controller == null || (slideLayer >= controller.minActiveLayer && !controller.consumeIfSuppressed())) {
+                    if (isLayerActive && (controller == null || (slideLayer >= controller.minActiveLayer && !controller.consumeIfSuppressed()))) {
                         latestOnClick?.invoke()
                     }
                 }

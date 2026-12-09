@@ -17,6 +17,10 @@ object RomOptimizer {
     private var cachedImei: String? = null
     @Volatile
     private var cachedRomProfile: RomProfile? = null
+    @Volatile
+    private var cachedSimText: String? = null
+    @Volatile
+    private var simTextCachedAtMs: Long = 0L
 
     private fun getProp(key: String): String {
         return try {
@@ -155,6 +159,21 @@ object RomOptimizer {
         ).also { cachedRomProfile = it }
     }
 
+    fun recommendedOsBrain(): OsBrainMode {
+        val prof = detect()
+        return if (
+            prof.family.contains("ColorOS", ignoreCase = true) ||
+            prof.family.contains("Oplus", ignoreCase = true) ||
+            Build.MANUFACTURER.contains("oppo", ignoreCase = true) ||
+            Build.MANUFACTURER.contains("oneplus", ignoreCase = true) ||
+            Build.MANUFACTURER.contains("realme", ignoreCase = true)
+        ) {
+            OsBrainMode.COLOROS
+        } else {
+            OsBrainMode.AOSP
+        }
+    }
+
     @SuppressLint("MissingPermission", "HardwareIds")
     fun collectTechInfo(
         context: Context,
@@ -169,22 +188,28 @@ object RomOptimizer {
         appVersion: String = "3.03.100"
     ): PeerDeviceInfo {
         val prof = detect()
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-        val simText = try {
-            if (tm == null) "—"
-            else {
-                val stateLabel = when (tm.simState) {
-                    TelephonyManager.SIM_STATE_READY -> "READY"
-                    TelephonyManager.SIM_STATE_ABSENT -> "ABSENT"
-                    TelephonyManager.SIM_STATE_PIN_REQUIRED -> "PIN_LOCK"
-                    else -> "STATE_${tm.simState}"
+        val nowMs = System.currentTimeMillis()
+        val simText = cachedSimText?.takeIf { nowMs - simTextCachedAtMs < 30_000L } ?: run {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            val resolved = try {
+                if (tm == null) "—"
+                else {
+                    val stateLabel = when (tm.simState) {
+                        TelephonyManager.SIM_STATE_READY -> "READY"
+                        TelephonyManager.SIM_STATE_ABSENT -> "ABSENT"
+                        TelephonyManager.SIM_STATE_PIN_REQUIRED -> "PIN_LOCK"
+                        else -> "STATE_${tm.simState}"
+                    }
+                    val op = tm.networkOperatorName.orEmpty().ifBlank { tm.simOperatorName.orEmpty() }.ifBlank { "No operator" }
+                    val iso = tm.simCountryIso.orEmpty().uppercase()
+                    if (iso.isNotBlank()) "$op ($iso) · $stateLabel" else "$op · $stateLabel"
                 }
-                val op = tm.networkOperatorName.orEmpty().ifBlank { tm.simOperatorName.orEmpty() }.ifBlank { "No operator" }
-                val iso = tm.simCountryIso.orEmpty().uppercase()
-                if (iso.isNotBlank()) "$op ($iso) · $stateLabel" else "$op · $stateLabel"
+            } catch (_: Throwable) {
+                "N/A"
             }
-        } catch (_: Throwable) {
-            "N/A"
+            cachedSimText = resolved
+            simTextCachedAtMs = nowMs
+            resolved
         }
 
         val imeiText = if (!includeSensitiveImei) {

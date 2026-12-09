@@ -60,9 +60,17 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
 
     private fun readText(file: File, default: String = ""): String {
         return try {
-            if (file.exists() && file.canRead()) {
-                file.readText(Charsets.UTF_8).trim()
-            } else if (prefs.role == DeviceRole.FARM && cachedRoot?.first == true) {
+            if (file.exists()) {
+                if (file.canRead()) {
+                    file.readText(Charsets.UTF_8).trim()
+                } else if (prefs.role == DeviceRole.FARM && cachedRoot?.first == true) {
+                    val safePath = file.absolutePath.replace("'", "'\\''")
+                    val res = RootShell.exec("cat '$safePath' 2>/dev/null", 3L)
+                    if (res.ok && res.stdout.isNotEmpty()) res.stdout.trim() else default
+                } else {
+                    default
+                }
+            } else if (file.parentFile?.canRead() != true && prefs.role == DeviceRole.FARM && cachedRoot?.first == true) {
                 val safePath = file.absolutePath.replace("'", "'\\''")
                 val res = RootShell.exec("cat '$safePath' 2>/dev/null", 3L)
                 if (res.ok && res.stdout.isNotEmpty()) res.stdout.trim() else default
@@ -76,9 +84,17 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
 
     private fun readLinesSafe(file: File): List<String> {
         return try {
-            if (file.exists() && file.canRead()) {
-                file.readLines(Charsets.UTF_8)
-            } else if (prefs.role == DeviceRole.FARM && cachedRoot?.first == true) {
+            if (file.exists()) {
+                if (file.canRead()) {
+                    file.readLines(Charsets.UTF_8)
+                } else if (prefs.role == DeviceRole.FARM && cachedRoot?.first == true) {
+                    val safePath = file.absolutePath.replace("'", "'\\''")
+                    val res = RootShell.exec("cat '$safePath' 2>/dev/null", 3L)
+                    if (res.ok && res.stdout.isNotEmpty()) res.stdout.lines() else emptyList()
+                } else {
+                    emptyList()
+                }
+            } else if (file.parentFile?.canRead() != true && prefs.role == DeviceRole.FARM && cachedRoot?.first == true) {
                 val safePath = file.absolutePath.replace("'", "'\\''")
                 val res = RootShell.exec("cat '$safePath' 2>/dev/null", 3L)
                 if (res.ok && res.stdout.isNotEmpty()) res.stdout.lines() else emptyList()
@@ -527,9 +543,162 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     }
 
     fun setReportInterval(intervalSec: Long) {
+        val safe = intervalSec.coerceAtLeast(60L)
+        val nextEpoch = (System.currentTimeMillis() / 1000L) + safe
         FarmPaths.ensureDirectories()
-        writeTextAtomic(FarmPaths.reportIntervalFile, "${intervalSec.coerceAtLeast(60L)}\n")
-        enqueueScriptCommand("reload_config")
+        writeTextReliable(FarmPaths.reportIntervalFile, "$safe\n")
+        writeTextReliable(FarmPaths.nextReportFile, "$nextEpoch\n")
+        enqueueScriptCommand("set_report_interval", safe.toString())
+    }
+
+    fun buildFullStatusReportText(): String {
+        val isEn = (readText(FarmPaths.langFile, prefs.language.code).uppercase() == "EN")
+        val nowSec = System.currentTimeMillis() / 1000L
+        val scriptVer = readText(FarmPaths.currentScriptFile).let { txt ->
+            Regex("""^FARM_VERSION="([^"]+)"""", RegexOption.MULTILINE).find(txt)?.groupValues?.getOrNull(1) ?: "V3.03.100"
+        }
+        val (sysBat, sysChg, _) = readBatteryFromSystem()
+        val fileBat = readText(FarmPaths.batteryFile).toIntOrNull() ?: -1
+        val fileChg = readText(FarmPaths.batteryChargeFile, "0") == "1"
+        val bat = if (sysBat >= 0) sysBat else fileBat
+        val chg = if (sysBat >= 0) sysChg else fileChg
+        val batText = buildString {
+            if (chg) append("⚡ ")
+            if (bat in 0..100) append("${bat}%") else append("?")
+        }
+        val uptimeSec = try {
+            val pidFile = FarmPaths.corePidFile
+            if (pidFile.exists()) ((System.currentTimeMillis() - pidFile.lastModified()) / 1000L).coerceAtLeast(0L)
+            else android.os.SystemClock.elapsedRealtime() / 1000L
+        } catch (_: Throwable) {
+            0L
+        }
+        val upH = uptimeSec / 3600L
+        val upM = (uptimeSec % 3600L) / 60L
+        val repSec = readText(FarmPaths.reportIntervalFile, "3600").toLongOrNull()?.coerceAtLeast(60L) ?: 3600L
+        val repStr = FarmScheduleFormat.formatIntervalHuman(repSec, isEn)
+        val bots = readBots()
+
+        fun fmtLeft(target: Long): String {
+            if (target <= 0L) return if (isEn) "Ready" else "Готов"
+            val diff = target - nowSec
+            if (diff <= 0L) return if (isEn) "Ready" else "Готов"
+            return "%02d:%02d:%02d".format(diff / 3600L, (diff % 3600L) / 60L, diff % 60L)
+        }
+
+        return buildString {
+            append(if (isEn) "📊 Status ($scriptVer)" else "📊 Статус ($scriptVer)")
+            append("\n🔋 ").append(if (isEn) "Battery: " else "Батарея: ").append(batText)
+            append("\n⏱ ").append(if (isEn) "Uptime: ${upH}h ${upM}m" else "Аптайм: ${upH}ч ${upM}м")
+            append("\n🔔 ").append(if (isEn) "Report: $repStr" else "Частота отчетов: $repStr")
+            append("\n📁 ").append(FarmPaths.dataRoot.absolutePath)
+            append("\n\n📋 ").append(if (isEn) "Queue:" else "Очередь:")
+            if (bots.isEmpty()) {
+                append(if (isEn) "\n(no bots)" else "\n(ботов нет)")
+            } else {
+                bots.forEachIndexed { idx, bot ->
+                    val st = if (bot.enabled) "🟢" else "🔴"
+                    append("\n${idx + 1}) $st ${bot.icon} ${bot.name} [📦${bot.batches.size}]")
+                    bot.batches.forEach { b ->
+                        val bHead = if (b.type == "time") {
+                            "  ${b.id}: 🕐 ${b.timeHhMm} x${b.xCount} → ${b.command}"
+                        } else {
+                            val ivStr = FarmScheduleFormat.formatIntervalHuman(b.intervalSec, isEn)
+                            "  ${b.id}: ⏱ $ivStr x${b.xCount} → ${b.command}"
+                        }
+                        append("\n").append(bHead)
+                        if (b.remaining > 0) {
+                            append(if (isEn) " · ${b.remaining} left" else " · ост. ${b.remaining}")
+                        }
+                        append("  ⏳ ").append(fmtLeft(b.nextTargetEpoch))
+                    }
+                }
+            }
+            if (bat in 0..5) {
+                append(if (isEn) "\n🚨 CRITICAL BATTERY LEVEL!" else "\n🚨 КРИТИЧЕСКИЙ УРОВЕНЬ ЗАРЯДА!")
+            }
+        }
+    }
+
+    fun generateAndSendReportNow(): Pair<Boolean, String> {
+        FarmPaths.ensureDirectories()
+        val isEn = (readText(FarmPaths.langFile, prefs.language.code).uppercase() == "EN")
+        val nowMs = System.currentTimeMillis()
+        val nowSec = nowMs / 1000L
+        val scriptVer = readText(FarmPaths.currentScriptFile).let { txt ->
+            Regex("""^FARM_VERSION="([^"]+)"""", RegexOption.MULTILINE).find(txt)?.groupValues?.getOrNull(1) ?: "V3.03.100"
+        }
+        val title = if (isEn) "📊 Farm Status ($scriptVer)" else "📊 Статус фермы ($scriptVer)"
+        val body = buildFullStatusReportText()
+        try {
+            val repObj = JSONObject()
+                .put("id", nowMs)
+                .put("ts", nowSec)
+                .put("title", title)
+                .put("body", body)
+                .toString()
+            FarmPaths.statusReportsFile.appendText("$repObj\n", Charsets.UTF_8)
+        } catch (_: Throwable) {
+        }
+        appendLocalEvent(Severity.INFO, "REPORT", title, body)
+        if (isScriptProcessAlive()) {
+            enqueueScriptCommand("send_report_tg_only")
+        }
+        return true to (if (isEn) "Full status report sent to system" else "Полный отчёт отправлен в систему")
+    }
+
+    fun ensureInitialStatusReport() {
+        if (prefs.role != DeviceRole.FARM) return
+        try {
+            FarmPaths.ensureDirectories()
+            val rf = FarmPaths.statusReportsFile
+            if (!rf.exists() || rf.length() == 0L) {
+                val isEn = (readText(FarmPaths.langFile, prefs.language.code).uppercase() == "EN")
+                val nowMs = System.currentTimeMillis()
+                val nowSec = nowMs / 1000L
+                val scriptVer = readText(FarmPaths.currentScriptFile).let { txt ->
+                    Regex("""^FARM_VERSION="([^"]+)"""", RegexOption.MULTILINE).find(txt)?.groupValues?.getOrNull(1) ?: "V3.03.100"
+                }
+                val title = if (isEn) "📊 Farm Status ($scriptVer)" else "📊 Статус фермы ($scriptVer)"
+                val body = buildFullStatusReportText()
+                val repObj = JSONObject()
+                    .put("id", nowMs)
+                    .put("ts", nowSec)
+                    .put("title", title)
+                    .put("body", body)
+                    .toString()
+                writeTextAtomic(rf, "$repObj\n")
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun readStatusReports(maxCount: Int = 50): List<StatusReportItem> {
+        val f = FarmPaths.statusReportsFile
+        if (!f.exists() || !f.canRead()) return emptyList()
+        return try {
+            f.readLines(Charsets.UTF_8)
+                .takeLast(maxCount)
+                .mapNotNull { line ->
+                    if (line.isBlank()) return@mapNotNull null
+                    try {
+                        val obj = JSONObject(line)
+                        val ts = obj.optLong("ts", 0L)
+                        val explicitId = obj.optLong("id", 0L)
+                        val stableId = if (explicitId > 0L) explicitId else ts * 1000L + (kotlin.math.abs(line.hashCode()) % 1000)
+                        StatusReportItem(
+                            id = stableId,
+                            tsEpoch = ts,
+                            title = obj.optString("title", "📊 Статус фермы"),
+                            body = obj.optString("body", "")
+                        )
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     private fun truncateLogFile(file: File) {
@@ -560,6 +729,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             }
             "verbose" -> truncateLogFile(FarmPaths.verboseLogFile)
             "events" -> truncateLogFile(FarmPaths.appEventsFile)
+            "reports" -> truncateLogFile(FarmPaths.statusReportsFile)
         }
     }
 
@@ -576,13 +746,16 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
                         val ts = obj.optLong("ts", 0L)
                         val explicitId = obj.optLong("id", 0L)
                         val stableId = if (explicitId > 0L) explicitId else ts * 1000L + (kotlin.math.abs(line.hashCode()) % 1000)
+                        val code = obj.optString("code", "EVT")
+                        val msg = obj.optString("msg", "")
+                        if (code == "REPORT" && msg == "Статус фермы обновлён") return@mapNotNull null
                         FarmEvent(
                             id = stableId,
                             tsEpoch = ts,
                             severity = Severity.parse(obj.optString("sev")),
-                            code = obj.optString("code", "EVT"),
+                            code = code,
                             title = obj.optString("title", ""),
-                            message = obj.optString("msg", "")
+                            message = msg
                         )
                     } catch (_: Throwable) {
                         null
@@ -627,10 +800,20 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         }
     }
 
+    fun bundledAssetName(brain: OsBrainMode = prefs.effectiveOsBrain()): String {
+        return if (brain == OsBrainMode.COLOROS) {
+            "farm/farm_V3.03.100_coloros.txt"
+        } else {
+            "farm/farm_V3.03.100_aosp.txt"
+        }
+    }
+
     fun syncBundledV303ScriptIfUpdated(): Boolean {
         return try {
             FarmPaths.ensureDirectories()
-            val bundled = context.assets.open("farm/farm_V3.03.100.txt").bufferedReader().use { it.readText() }
+            val brain = prefs.effectiveOsBrain()
+            val assetPath = bundledAssetName(brain)
+            val bundled = context.assets.open(assetPath).bufferedReader().use { it.readText() }
             val existingV303 = readText(FarmPaths.v303ScriptFile, "")
             if (existingV303 != bundled.trim()) {
                 writeTextReliable(FarmPaths.v303ScriptFile, bundled)
@@ -640,14 +823,22 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             val isBundledV303 = !currentExists || currentTxt.isBlank() || currentTxt.contains("FARM_VERSION=\"V3.03.100\"")
             if (isBundledV303 && currentTxt != bundled.trim()) {
                 writeTextReliable(FarmPaths.currentScriptFile, bundled)
-                val uid = termuxUid()
-                RootShell.exec(
-                    "chmod 755 '${FarmPaths.v303ScriptFile.absolutePath}' '${FarmPaths.currentScriptFile.absolutePath}' 2>/dev/null; " +
-                        "if [ -d '$termuxHome' ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' '$termuxHome/farm_root.txt' && " +
-                        "chown $uid:$uid '$termuxHome/farm_root.txt' 2>/dev/null; chmod 700 '$termuxHome/farm_root.txt' 2>/dev/null; fi",
-                    6L
-                )
-                ALogger.log("CORE-SYNC", "Updated farm_current.txt from bundled V3.03.100 asset")
+                if (brain == OsBrainMode.COLOROS) {
+                    val uid = termuxUid()
+                    RootShell.exec(
+                        "chmod 755 '${FarmPaths.v303ScriptFile.absolutePath}' '${FarmPaths.currentScriptFile.absolutePath}' 2>/dev/null; " +
+                            "if [ -d '$termuxHome' ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' '$termuxHome/farm_root.txt' && " +
+                            "chown $uid:$uid '$termuxHome/farm_root.txt' 2>/dev/null; chmod 700 '$termuxHome/farm_root.txt' 2>/dev/null; fi",
+                        6L
+                    )
+                } else {
+                    RootShell.exec(
+                        "chmod 755 '${FarmPaths.v303ScriptFile.absolutePath}' '${FarmPaths.currentScriptFile.absolutePath}' 2>/dev/null; " +
+                            "if [ -d /data/data/com.termux/files/home ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' /data/data/com.termux/files/home/farm_root.txt && chmod 700 /data/data/com.termux/files/home/farm_root.txt; fi",
+                        6L
+                    )
+                }
+                ALogger.log("CORE-SYNC", "Updated farm_current.txt from $assetPath (${brain.id})")
                 true
             } else {
                 false
@@ -657,23 +848,35 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         }
     }
 
-    fun installOrRestoreScript(): Pair<Boolean, String> {
+    fun installOrRestoreScript(forceBrain: OsBrainMode? = null): Pair<Boolean, String> {
         return try {
             FarmPaths.ensureDirectories()
-            val content = context.assets.open("farm/farm_V3.03.100.txt").bufferedReader().use { it.readText() }
+            val brain = forceBrain ?: prefs.effectiveOsBrain()
+            val assetPath = bundledAssetName(brain)
+            val content = context.assets.open(assetPath).bufferedReader().use { it.readText() }
             writeTextReliable(FarmPaths.v303ScriptFile, content)
             writeTextReliable(FarmPaths.currentScriptFile, content)
-            val uid = termuxUid()
-            val res = RootShell.exec(
-                "chmod 755 '${FarmPaths.v303ScriptFile.absolutePath}' '${FarmPaths.currentScriptFile.absolutePath}' 2>/dev/null; " +
-                    "if [ -d '$termuxHome' ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' '$termuxHome/farm_root.txt' && " +
-                    "chown $uid:$uid '$termuxHome/farm_root.txt' 2>/dev/null; chmod 700 '$termuxHome/farm_root.txt' 2>/dev/null; fi; " +
-                    "[ -s '${FarmPaths.currentScriptFile.absolutePath}' ] && echo SCRIPT_OK",
-                6L
-            )
+            val res = if (brain == OsBrainMode.COLOROS) {
+                val uid = termuxUid()
+                RootShell.exec(
+                    "chmod 755 '${FarmPaths.v303ScriptFile.absolutePath}' '${FarmPaths.currentScriptFile.absolutePath}' 2>/dev/null; " +
+                        "if [ -d '$termuxHome' ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' '$termuxHome/farm_root.txt' && " +
+                        "chown $uid:$uid '$termuxHome/farm_root.txt' 2>/dev/null; chmod 700 '$termuxHome/farm_root.txt' 2>/dev/null; fi; " +
+                        "[ -s '${FarmPaths.currentScriptFile.absolutePath}' ] && echo SCRIPT_OK",
+                    6L
+                )
+            } else {
+                RootShell.exec(
+                    "chmod 755 '${FarmPaths.v303ScriptFile.absolutePath}' '${FarmPaths.currentScriptFile.absolutePath}' 2>/dev/null; " +
+                        "if [ -d /data/data/com.termux/files/home ]; then cp -f '${FarmPaths.v303ScriptFile.absolutePath}' /data/data/com.termux/files/home/farm_root.txt && chmod 700 /data/data/com.termux/files/home/farm_root.txt; fi; " +
+                        "[ -s '${FarmPaths.currentScriptFile.absolutePath}' ] && echo SCRIPT_OK",
+                    6L
+                )
+            }
             val ready = FarmPaths.currentScriptFile.exists() || res.stdout.contains("SCRIPT_OK")
             if (ready) {
-                true to "Скрипт FARM-ROOT V3.03.100 установлен в ${FarmPaths.currentScriptFile.absolutePath}"
+                val modeTag = if (brain == OsBrainMode.COLOROS) "ColorOS" else "AOSP (база NABL4)"
+                true to "Скрипт V3.03.100 [$modeTag] установлен в ${FarmPaths.currentScriptFile.absolutePath}"
             } else {
                 false to "Не удалось сохранить скрипт в ${FarmPaths.currentScriptFile.absolutePath} (проверьте права на память и root)"
             }
@@ -758,6 +961,9 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     }
 
     fun checkAndInstallDependencies(): Pair<Boolean, String> {
+        if (prefs.isAospBrain()) {
+            return checkAndInstallDependenciesAosp()
+        }
         val sb = StringBuilder()
         val (hasRoot, rootMgr) = RootShell.checkRoot()
         sb.appendLine("Root: ${if (hasRoot) "OK ($rootMgr)" else "не обнаружен"}")
@@ -785,6 +991,48 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         return (testRes.exitCode == 0) to sb.toString().trim()
     }
 
+    /**
+     * Exact dependency & selftest flow from NABL4 for AOSP / RisingOS / LineageOS systems.
+     */
+    private fun checkAndInstallDependenciesAosp(): Pair<Boolean, String> {
+        val sb = StringBuilder()
+        val (hasRoot, rootMgr) = RootShell.checkRoot()
+        sb.appendLine("Root: ${if (hasRoot) "OK ($rootMgr)" else "не обнаружен"} [Мозг: AOSP NABL4]")
+        if (!hasRoot) {
+            sb.appendLine("Для установки зависимостей Termux и запуска скрипта требуются root-права.")
+            return false to sb.toString().trim()
+        }
+        val checkCmd = "export PATH=/data/data/com.termux/files/usr/bin:/system/bin:\$PATH; " +
+            "for d in bash curl jq timeout; do command -v \$d >/dev/null 2>&1 && echo \"OK:\$d\" || echo \"MISS:\$d\"; done"
+        val res = RootShell.exec(checkCmd, 8L)
+        sb.appendLine(res.stdout.ifEmpty { res.stderr })
+
+        val missing = res.stdout.lines().filter { it.startsWith("MISS:") }.map { it.removePrefix("MISS:") }
+        if (missing.isNotEmpty()) {
+            val pkgs = missing.map { if (it == "timeout") "coreutils" else it }.distinct().joinToString(" ")
+            sb.appendLine("Установка отсутствующих пакетов Termux: $pkgs ...")
+            val installCmd = "TUID=\$(stat -c %u /data/data/com.termux/files/usr 2>/dev/null); " +
+                "if [ -n \"\$TUID\" ] && [ -d /data/data/com.termux/files/usr ]; then " +
+                "su \$TUID -c \"PATH=/data/data/com.termux/files/usr/bin:/system/bin PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home pkg update -y && PATH=/data/data/com.termux/files/usr/bin:/system/bin PREFIX=/data/data/com.termux/files/usr HOME=/data/data/com.termux/files/home pkg install -y $pkgs\"; " +
+                "fi"
+            val instRes = RootShell.exec(installCmd, 60L)
+            sb.appendLine(instRes.stdout.lines().takeLast(6).joinToString("\n"))
+        }
+
+        val script = if (FarmPaths.currentScriptFile.exists()) FarmPaths.currentScriptFile else FarmPaths.v303ScriptFile
+        if (!script.exists()) {
+            val (_, msg) = installOrRestoreScript()
+            sb.appendLine(msg)
+        }
+        val testCmd = "env PATH=/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin:\$PATH " +
+            "HOME=/data/data/com.termux/files/home FARM_NONINTERACTIVE=1 " +
+            "/data/data/com.termux/files/usr/bin/bash '${FarmPaths.currentScriptFile.absolutePath}' --selftest"
+        val testRes = RootShell.exec(testCmd, 35L)
+        sb.appendLine("--- Selftest (rc=${testRes.exitCode}) ---")
+        sb.appendLine(testRes.stdout.ifEmpty { testRes.stderr })
+        return (testRes.exitCode == 0) to sb.toString().trim()
+    }
+
     fun isScriptProcessAlive(): Boolean {
         val nowSec = System.currentTimeMillis() / 1000L
         val hb = readText(FarmPaths.heartbeatFile).toLongOrNull() ?: 0L
@@ -798,6 +1046,11 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         if (prefs.role != DeviceRole.FARM) return
         val (hasRoot, _) = RootShell.checkRoot()
         if (!hasRoot) return
+        // On AOSP brain (NABL4), standard BootAutostartReceiver handles boot cleanly without service.d hook
+        if (prefs.isAospBrain()) {
+            RootShell.exec("rm -f /data/adb/service.d/99-farmroot-autostart.sh 2>/dev/null || true", 4L)
+            return
+        }
         val enabled = prefs.onboardingDone && prefs.bootAutostartEnabled
         val delaySec = prefs.bootAutostartDelaySec.coerceIn(3, 300)
         val pkg = context.packageName
@@ -853,6 +1106,26 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
         if (!FarmPaths.currentScriptFile.exists()) {
             installOrRestoreScript()
         }
+        val scriptPath = FarmPaths.currentScriptFile.absolutePath
+        val logPath = File(FarmPaths.logsDir, "app_launch.log").absolutePath
+        FarmPaths.ensureDirectories()
+
+        // AOSP Brain: exact proven NABL4 direct Termux bash launch
+        if (prefs.isAospBrain()) {
+            val cmd = "nohup env PATH=/data/data/com.termux/files/usr/bin:/system/bin:/system/xbin " +
+                "HOME=/data/data/com.termux/files/home FARM_NONINTERACTIVE=1 " +
+                "/data/data/com.termux/files/usr/bin/bash '$scriptPath' >'$logPath' 2>&1 </dev/null &"
+            val res = RootShell.exec(cmd, 5L)
+            return@synchronized if (res.ok) {
+                ALogger.log("CORE-START", "Launched AOSP (NABL4) engine script")
+                true to "Скрипт запущен в фоне"
+            } else {
+                ALogger.log("CORE-START", "Failed to start AOSP script: ${res.stderr}")
+                false to "Не удалось запустить скрипт (проверьте root): ${res.stderr}"
+            }
+        }
+
+        // ColorOS Brain: Termux bootstrap + cgroup-detached launch wrapper without LD_LIBRARY_PATH conflict
         val bashBin = if (termuxReadyConfirmed) {
             termuxBash
         } else {
@@ -869,10 +1142,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
                 resolved
             }
         }
-        val scriptPath = FarmPaths.currentScriptFile.absolutePath
-        val logPath = File(FarmPaths.logsDir, "app_launch.log").absolutePath
         val launcherPath = File(FarmPaths.stateDir, ".launch_farm_engine.sh").absolutePath
-        FarmPaths.ensureDirectories()
         val uid = termuxUid()
         val launchWrapper = buildString {
             appendLine("#!/system/bin/sh")
@@ -1113,6 +1383,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     }
 
     fun happPackage(): String {
+        if (prefs.isAospBrain()) return "com.happproxy"
         val now = System.currentTimeMillis()
         happPkgCache?.let { if (now - happPkgCacheAt < 60_000L) return it }
         val preferred = listOf(
@@ -1138,12 +1409,16 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     }
 
     private fun happActivity(pkg: String): String {
+        if (prefs.isAospBrain()) return "com.happproxy/.feature.main.MainActivity"
         val res = RootShell.exec("cmd package resolve-activity --brief $pkg 2>/dev/null | tail -n1", 4L)
         val act = res.stdout.trim()
         return if (act.contains("/")) act else "$pkg/.feature.main.MainActivity"
     }
 
     fun isHappInstalled(): Boolean {
+        if (prefs.isAospBrain()) {
+            return PermissionHelper.isPackageInstalled(context, "com.happproxy")
+        }
         val now = System.currentTimeMillis()
         cachedHappInstalled?.let { if (now - happInstalledCheckedAtMs < 60_000L) return it }
         val preferred = listOf(
@@ -1162,6 +1437,16 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     }
 
     fun isHappVpnEnabled(): Boolean {
+        if (prefs.isAospBrain()) {
+            return try {
+                val v = if (FarmPaths.happVpnEnabledFile.exists()) {
+                    FarmPaths.happVpnEnabledFile.readText(Charsets.UTF_8).trim()
+                } else ""
+                v == "1" || PermissionHelper.isPackageInstalled(context, "com.happproxy")
+            } catch (_: Throwable) {
+                false
+            }
+        }
         return try {
             val v = if (FarmPaths.happVpnEnabledFile.exists()) {
                 FarmPaths.happVpnEnabledFile.readText(Charsets.UTF_8).trim()
@@ -1175,7 +1460,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     fun autoHealHappVpnIfNeeded(reason: String, minCooldownSec: Long = 35L): Boolean {
         if (prefs.role != DeviceRole.FARM || !prefs.onboardingDone) return false
         if (!isHappVpnEnabled()) return false
-        if (FarmForegroundService.isRecentUserScreenOff()) return false
+        if (prefs.isColorOsBrain() && FarmForegroundService.isRecentUserScreenOff()) return false
         val paused = FarmPaths.pauseFile.exists() || FarmPaths.adminPausedFile.exists()
         if (paused) return false
         if (FarmPaths.runningLockFile.exists()) {
@@ -1303,7 +1588,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     }
 
     private fun tapHappPowerOnce() {
-        val wakeCmd = if (!isScreenInteractive()) {
+        val wakeCmd = if (prefs.isAospBrain() || !isScreenInteractive()) {
             "input keyevent 224 >/dev/null 2>&1 || true; wm dismiss-keyguard >/dev/null 2>&1 || true; "
         } else {
             ""
@@ -1322,7 +1607,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
     private fun openHappApp() {
         val pkg = happPackage()
         val act = happActivity(pkg)
-        val wakeCmd = if (!isScreenInteractive()) {
+        val wakeCmd = if (prefs.isAospBrain() || !isScreenInteractive()) {
             "input keyevent 224 >/dev/null 2>&1 || true; wm dismiss-keyguard >/dev/null 2>&1 || true; sleep 0.5; "
         } else {
             ""
@@ -1331,7 +1616,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             wakeCmd +
                 "am start -n $act >/dev/null 2>&1 || " +
                 "monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; " +
-                "sleep 2.6",
+                if (prefs.isAospBrain()) "sleep 2.4" else "sleep 2.6",
             10L
         )
     }
@@ -1645,6 +1930,7 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             chargeTimeRemainingSec = chargeRemainSec,
             language = readText(FarmPaths.langFile, prefs.language.code),
             reportIntervalSec = readText(FarmPaths.reportIntervalFile, "3600").toLongOrNull() ?: 3600L,
+            nextReportEpoch = readText(FarmPaths.nextReportFile, "0").toLongOrNull() ?: 0L,
             autostartEnabled = readText(FarmPaths.autostartEnabledFile, "0") == "1",
             autostartIntervalSec = readText(FarmPaths.autostartIntervalFile, "3600").toLongOrNull() ?: 3600L,
             screenOffEnabled = readText(FarmPaths.screenOffEnabledFile, "0") == "1",
@@ -1661,19 +1947,20 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             rootManager = rootMgr,
             bots = readBots(),
             queueOrder = getQueueOrder(),
-            macroLogTail = readTail(FarmPaths.macroLogFile, 400),
+            macroLogTail = readTail(FarmPaths.macroLogFile, 160),
             macroReport = readText(FarmPaths.macroReportFile),
-            crashLogTail = readTail(FarmPaths.crashLogFile, 400),
-            verboseLogTail = readTail(FarmPaths.verboseLogFile, 400),
+            crashLogTail = readTail(FarmPaths.crashLogFile, 160),
+            verboseLogTail = readTail(FarmPaths.verboseLogFile, 160),
             diagReport = readText(FarmPaths.diagReportFile),
             versions = readVersions(),
             events = readEvents(40),
+            statusReports = readStatusReports(50),
             serverIp = serverIp,
             serverPort = serverPort,
             farmDeviceName = romProf.marketingName,
             farmRomFull = romProf.fullRomLine,
             alogsEnabled = ALogger.isEnabled,
-            alogsTail = if (ALogger.isEnabled) ALogger.currentText() else "",
+            alogsTail = if (ALogger.isEnabled) ALogger.currentTailText(80) else "",
             stayOnWhilePluggedIn = stayOn,
             farmDeviceInfo = localTech,
             adminPeerInfo = connectedAdminPeer,
@@ -1877,6 +2164,9 @@ class FarmStorage(private val context: Context, private val prefs: AppPrefs) {
             "set_report_interval" -> {
                 setReportInterval(params.optLong("seconds", 3600L))
                 true to "Интервал отчётов обновлён"
+            }
+            "send_report" -> {
+                generateAndSendReportNow()
             }
             "set_lang" -> {
                 setLanguage(params.optString("lang", "RU"))

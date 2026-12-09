@@ -23,6 +23,7 @@ object NotificationHelper {
     const val NOTIF_ID_SERVICE = 1001
     const val NOTIF_ID_ADMIN_DISCONNECT = 1002
     private val nextEventNotifId = java.util.concurrent.atomic.AtomicInteger(2000)
+    @Volatile private var channelsInitialized = false
 
     private data class ChannelSpec(
         val id: String,
@@ -88,8 +89,9 @@ object NotificationHelper {
         )
     )
 
-    fun ensureChannels(context: Context) {
+    fun ensureChannels(context: Context, force: Boolean = false) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (channelsInitialized && !force) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         try {
             if (nm.getNotificationChannel("farm_info") != null) {
@@ -101,14 +103,18 @@ object NotificationHelper {
         } catch (_: Throwable) {
         }
         for (spec in specs) {
-            val ch = NotificationChannel(spec.id, spec.titleRu, spec.importance).apply {
-                description = spec.descRu
-                enableLights(true)
-                lightColor = spec.color
-                if (spec.id == CH_SERVICE) setShowBadge(false)
+            val existing = nm.getNotificationChannel(spec.id)
+            if (existing == null || force) {
+                val ch = NotificationChannel(spec.id, spec.titleRu, spec.importance).apply {
+                    description = spec.descRu
+                    enableLights(true)
+                    lightColor = spec.color
+                    if (spec.id == CH_SERVICE) setShowBadge(false)
+                }
+                nm.createNotificationChannel(ch)
             }
-            nm.createNotificationChannel(ch)
         }
+        channelsInitialized = true
     }
 
     fun channelIdForSeverity(severity: Severity): String = when (severity) {
@@ -237,13 +243,29 @@ object NotificationHelper {
             Severity.CRITICAL, Severity.HIGH -> NotificationCompat.PRIORITY_HIGH
             Severity.MEDIUM, Severity.INFO -> NotificationCompat.PRIORITY_DEFAULT
         }
+        val titleText = if (event.code == "REPORT") event.title.ifBlank { "📊 Статус фермы" }
+        else "[${event.code}] ${event.title}"
+        val summaryText = if (event.code == "REPORT") {
+            event.message.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !it.startsWith("📊") }
+                .take(3)
+                .joinToString(" · ")
+                .ifBlank { event.message }
+        } else {
+            event.message
+        }
         val nid = nextEventNotifId.getAndUpdate { cur -> if (cur >= 2200) 2000 else cur + 1 }
         val notif = NotificationCompat.Builder(context, chId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setColor(spec?.color ?: Color.GRAY)
-            .setContentTitle("[${event.code}] ${event.title}")
-            .setContentText(event.message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(event.message))
+            .setContentTitle(titleText)
+            .setContentText(summaryText)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(titleText)
+                    .bigText(event.message)
+            )
             .setPriority(prio)
             .setContentIntent(pi)
             .setAutoCancel(true)

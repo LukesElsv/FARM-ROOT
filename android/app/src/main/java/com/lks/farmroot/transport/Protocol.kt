@@ -61,6 +61,7 @@ object Protocol {
         obj.put("chargeTimeRemainingSec", s.chargeTimeRemainingSec)
         obj.put("language", s.language)
         obj.put("reportIntervalSec", s.reportIntervalSec)
+        obj.put("nextReportEpoch", s.nextReportEpoch)
         obj.put("autostartEnabled", s.autostartEnabled)
         obj.put("autostartIntervalSec", s.autostartIntervalSec)
         obj.put("screenOffEnabled", s.screenOffEnabled)
@@ -157,6 +158,17 @@ object Protocol {
             evArr.put(eo)
         }
         obj.put("events", evArr)
+
+        val repArr = JSONArray()
+        for (r in s.statusReports) {
+            val ro = JSONObject()
+            ro.put("id", r.id)
+            ro.put("tsEpoch", r.tsEpoch)
+            ro.put("title", r.title)
+            ro.put("body", r.body)
+            repArr.put(ro)
+        }
+        obj.put("statusReports", repArr)
         return obj
     }
 
@@ -251,6 +263,21 @@ object Protocol {
             }
         }
 
+        val statusReports = mutableListOf<StatusReportItem>()
+        obj.optJSONArray("statusReports")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val ro = arr.optJSONObject(i) ?: continue
+                statusReports.add(
+                    StatusReportItem(
+                        id = ro.optLong("id", i.toLong()),
+                        tsEpoch = ro.optLong("tsEpoch", 0L),
+                        title = ro.optString("title", ""),
+                        body = ro.optString("body", "")
+                    )
+                )
+            }
+        }
+
         return FarmSnapshot(
             version = obj.optString("version", "V3.03.100"),
             scriptInstalled = obj.optBoolean("scriptInstalled", false),
@@ -265,6 +292,7 @@ object Protocol {
             chargeTimeRemainingSec = obj.optLong("chargeTimeRemainingSec", -1L),
             language = obj.optString("language", "RU"),
             reportIntervalSec = obj.optLong("reportIntervalSec", 3600L),
+            nextReportEpoch = obj.optLong("nextReportEpoch", 0L),
             autostartEnabled = obj.optBoolean("autostartEnabled", false),
             autostartIntervalSec = obj.optLong("autostartIntervalSec", 3600L),
             screenOffEnabled = obj.optBoolean("screenOffEnabled", false),
@@ -288,6 +316,7 @@ object Protocol {
             diagReport = obj.optString("diagReport", ""),
             versions = versions,
             events = events,
+            statusReports = statusReports,
             serverIp = obj.optString("serverIp", ""),
             serverPort = obj.optInt("serverPort", DEFAULT_TCP_PORT),
             farmDeviceName = obj.optString("farmDeviceName", ""),

@@ -1,10 +1,10 @@
-# 🌾 FARM-ROOT V3.03.100 (`NABL9 · RS`) vs `NABL4` (GitHub) — Release Notes
+# 🌾 FARM-ROOT V3.03.100 (`NABL14 · RS`) vs `NABL9` (GitHub) — Release Notes
 
-> **Версия приложения:** `3.03.100` (`versionCode: 303107 → 303112`)  
-> **Сравнение:** актуальная сборка **`NABL9 · RS`** относительно 4-й публичной сборки **`NABL4`** на GitHub  
-> **Активные индексы (`version_registry.txt`):** `NABL: Present` (`NABL9`), `RS: Present` (`⚡ Rabbit Speed`), `LS: Absent`, `ADM: Absent`, `A: Absent`  
-> **Артефакты релиза:** `FARM-ROOT_v3.03.100.apk`, `farm_V3.03.100.txt`  
-> **Совместимость:** ColorOS 16 / Android 16 (OnePlus PJE110, KernelSU Next) + полная совместимость с AOSP / RisingOS / LineageOS / MIUI / OriginOS (Magisk / APatch / без root для Админа).
+> **Версия приложения:** `3.03.100` (`versionCode: 303112 → 303117`)  
+> **Сравнение:** актуальная сборка **`NABL14 · RS`** относительно последнего актуального релиза **`NABL9 · RS`** на GitHub (`commit fffd294`)  
+> **Активные индексы (`version_registry.txt`):** `NABL: Present` (`NABL14`), `RS: Present` (`⚡ Rabbit Speed`), `LS: Absent`, `ADM: Absent`, `A: Absent`  
+> **Артефакты релиза:** `FARM-ROOT_v3.03.100.apk`, `assets/farm/farm_V3.03.100_aosp.txt`, `assets/farm/farm_V3.03.100_coloros.txt`  
+> **Совместимость:** Два независимых режима — классический AOSP/RisingOS/LineageOS (мозг от `NABL4` с фиксами отчётов/UI) и адаптированный ColorOS 16 / Android 16 (OnePlus PJE110, Oppo, Realme, KernelSU Next).
 
 [⬇️ English version below](#english-version)
 
@@ -14,78 +14,71 @@
 
 ### 🏷️ Маркировка сборки и индексы (`version_registry.txt`)
 
-* **`NABL9`** (*Not Available But Large N*) — 9-я крупная сборка версии `V3.03.100` (`versionCode 303112`, устанавливается поверх `NABL4` `#303107`).
-* **`⚡ RS` (*Rabbit Speed* — `Present`)** — оптимизация быстродействия и мгновенной отзывчивости UI (оптимистичные обновления, кэширование системных `getprop`, единый проход построения снимка состояния).
+* **`NABL14`** (*Not Available But Large N*) — 14-я крупная сборка версии `V3.03.100` (`versionCode 303117`, устанавливается поверх актуального релиза на GitHub **`NABL9`** `#303112` и всех промежуточных сборок).
+* **`⚡ RS` (*Rabbit Speed* — `Present`)** — оптимизация быстродействия и мгновенной отзывчивости UI (асинхронный `ALogger`, кэширование, оптимистичные обновления, пошаговый `LazyColumn`, сохранение вкладок без лагов).
 * **`LS` (*Long Support*)** — `Absent` | **`👑 ADM` (*Admin*)** — `Absent` | **`A<N>`** — `Absent`.
 
 ---
 
-### ⚠️ Примечание о багах сна, потухания экрана и автозапуска на ColorOS 16
+### 🔧 Пошаговые изменения относительно актуального релиза `NABL9` (GitHub `fffd294`)
 
-> **[Маркировка области: СОН / ЭКРАН / COLOROS 16]**  
-> Проблемы с **реакцией кнопки питания / потуханием экрана**, **блокировкой системного автозапуска** и **уходом фоновой службы в сон** проявились в ряде специфических багов прошивки **ColorOS 16 (Android 16)** (OnePlus PJE110 + KernelSU Next, Oplus App Freezer и ограничения `BOOT_COMPLETED` / `DATA_SYNC` в Android 15/16).  
-> Все исправления реализованы без поломки **AOSP / RisingOS / LineageOS** — используются стандартные Android API и универсальный root-интерфейс (`/data/adb/service.d/`, `appops`, `deviceidle`, `standby-bucket`).
+#### 1. `[NABL10]` Ускорение вкладок, послойная изоляция, интервалы и полные отчёты в систему
+* **Перевод экранов на `LazyColumn` и фоновый IO (`DashboardScreen.kt`, `SystemScreen.kt`, `FarmViewModel.kt`, `NotificationHelper.kt`, `FarmStorage.kt`):**
+  * Переведены `DashboardScreen` и `SystemScreen` с тяжёлого `Column + verticalScroll` на ленивый рендер `LazyColumn`.
+  * Обновление системных разрешений (`refreshLocalPermissionsAndChannels`) и списка Bluetooth-устройств (`refreshPairedBtDevices`) вынесено в `Dispatchers.IO`.
+  * В `NotificationHelper` добавлено кэширование `channelsInitialized`, чтобы каналы уведомлений не пересоздавались при каждом переходе.
+  * В `FarmStorage.readText()` и `readLinesSafe()` убраны лишние `RootShell.exec("cat ...")` вызовы для несуществующих файлов в читаемых каталогах `/sdcard`.
+  * В `AppModels.kt` добавлена поддержка кириллицы (`м`, `ч`, `с`) в `parseIntervalFlexible`, модель `StatusReportItem` и поля `FarmSnapshot.nextReportEpoch` / `statusReports`.
+* **Надёжные интервалы отчётов (`SystemScreen.kt`, `FarmStorage.kt`, `FarmViewModel.kt`, `farm_V3.03.100*.txt`):**
+  * В `SystemScreen` добавлены пресеты (`5м`, `15м`, `30м`, `1ч`, `2ч`), ручной ввод и живой обратный отсчёт до следующего отчёта; в `FarmPaths` добавлены `nextReportFile` (`next_report.txt`) и `statusReportsFile` (`status_reports.jsonl`).
+  * В `process_app_commands()` скрипта добавлена команда `set_report_interval` с немедленным пересчётом `NEXT_REPORT` и записью в `DASHBOARD_NEXT_REPORT_FILE`.
+* **Полные многострочные отчёты в систему (`NotificationHelper.kt`, `Protocol.kt`, `LogsScreen.kt`, `farm_V3.03.100*.txt`):**
+  * В `LogsScreen` добавлена отдельная верхняя вкладка **«Отчёты»** с кнопками ручной отправки и очистки.
+  * Функция `generate_report()` сохраняет полный отчёт `build_status_text()` в `status_reports.jsonl` и отправляет его через `emit_app_event` без потери переносов строк (`jq -cn` / `awk`), а `NotificationHelper.postEventNotification()` выводит его в системное уведомление Android через `BigTextStyle` даже при выключенном Telegram-боте.
+  * В `Protocol.kt` добавлена сериализация `nextReportEpoch` и `statusReports` для синхронизации между Фермой и Админом.
 
----
+#### 2. `[NABL11]` Устранение UI-фризов (1–4с), гарантированная форма отчётов `V2.9.3.26` и стабилизация ядра
+* **Устранение блокировок главного потока (`ALogger.kt`, `MainShell.kt`, `BotsScreen.kt`, `LogsScreen.kt`, `DcsComponents.kt`, `RomOptimizer.kt`):**
+  * Выявлены кадры по `1100–3950 мс` в `dumpsys gfxinfo`: причина — синхронная запись `ALogger.log()` с главного UI-потока на `/sdcard` (FUSE) и отправка в `remoteSyncSink` по Bluetooth RFCOMM сокету под `writeLock`.
+  * `ALogger.kt` полностью переписан на неблокирующую очередь `ConcurrentLinkedQueue` + выделенный однопоточный `ExecutorService` (`farm-alogs-io`) + троттлинг UI StateFlow (300 мс) + `currentTailText(80)`.
+  * В `FarmStorage` ограничены размеры `alogsTail` (80 строк) и остальных хвостовых логов (160 строк).
+  * В `MainShell.kt` добавлен `TabHostContent` с удержанием открытых вкладок в памяти, убрана `AnimatedVisibility` у `FloatingPillNavBar`, в `DcsComponents.kt` `UUID.randomUUID()` (`SecureRandom`) заменён на `AtomicLong`, в `RomOptimizer.kt` SIM-статус закэширован на 30с, в `BotsScreen.kt` 1-секундный тик изолирован внутри `BotBatchCountdownText`, в `LogsScreen.kt` лог-текст разбит по 25 строк на элемент `LazyColumn`.
+* **Полная форма отчётов `V2.9.3.26` (`FarmStorage.kt`, `FarmForegroundService.kt`, `LogsScreen.kt`, движок):**
+  * Отфильтрована устаревшая короткая заглушка `"Статус фермы обновлён"` в `readEvents()`.
+  * Добавлены `buildFullStatusReportText()`, `ensureInitialStatusReport()` и `generateAndSendReportNow()` в `FarmStorage`, автовызов `ensureInitialStatusReport()` при старте `startFarmMode()`, а также `generate_report` при запуске `--core`.
+  * Сверху во вкладке `Логи → Отчёты` выведена живая карточка полной формы отчёта статуса формата `V2.9.3.26`.
+* **Устранение серийных зависаний `E06` и убийств watchdog (`farm_V3.03.100_coloros.txt`):**
+  * Обнаружены зависания `63–146с` из-за блокирующего DNS-резолва `curl` на мёртвом VPN и зависаний `dumpsys` / `pm list packages` / `su`.
+  * Все вызовы `curl` (таймауты на уровне `timeout 12/15/20/25`), `dumpsys`, `su -c` и `pm list packages` (кэширование на 120с) обёрнуты в строгие лимиты времени.
+  * Добавлены `touch_heartbeat <stage>` и `CORE_STAGE_FILE` внутри `wait_happ_vpn_state`, `reconnect_happ_vpn` и цикла `--core`, `HEARTBEAT_TIMEOUT` увеличен до `90с` с мягким `TERM -> KILL`, `LOW_BAT_COOLDOWN` увеличен до `600с`.
 
-### 🔧 Полный список изменений на уровне кода (`NABL9` vs `NABL4`)
+#### 3. `[NABL12]` Восстановление слайдинга разделов и бутерброд-меню, разморозка шторки и 1-тап переход
+* **Восстановлен слайдинг и 1-тап на `FloatingPillNavBar` (`MainShell.kt`):**
+  * Возвращены `key(item.tab)`, `rememberSlideTargetState()`, `slideState.slideTouches` и `.dcsSlideClickable(..., triggerOnSlide = true, showIndication = false)` на все 4 кнопки панели разделов.
+* **Исправление статичного зависания шторки и слайдинга в ней (`DcsComponents.kt`, `MainShell.kt`):**
+  * Убрано безусловное поглощение событий `PointerEventPass.Main` в `dcsLayerBlocker` и снят `.dcsLayerBlocker` с `DcsDrawerContent`, так как это блокировало жесты `ModalNavigationDrawer`.
+  * Выстроена строгая 3-уровневая изоляция слоёв: вкладки — слой `0`, `FloatingPillNavBar` / `PopupOverlay` — слой `1`, открытая шторка `DcsDrawerContent` — слой `2`, модальные диалоги и `busyText` — слой `3`.
+  * Языковые кнопки (`🇷🇺 Русский` / `🇬🇧 English`) в шторке переведены на `dcsTileTouchGlow`.
+  * В `SlideInteractionController` убран агрессивный перехват `dx > 20f` без смены кликабельной цели (ломавший свайп шторки/попапов и вызывавший ложную блокировку второго тапа), добавлен сброс `suppressClicksUntilMs` в `onPointerDown`, учёт `startLayer`, свободная зона левого края (`posInRoot.x < 56f` на слое `0`) для свайпа открытия шторки, и очистка свечения в `dcsTrackPointerGlow` при выходе пальца за границы элемента.
 
-#### 1. `[COLOROS 16 + AOSP]` Адаптация под Android 16, права доступа и Termux без конфликта библиотек
-* **Защита от вылета `EACCES` на старте:** на Android 15/16 до выдачи `MANAGE_EXTERNAL_STORAGE` чтение/запись в `/sdcard/farmvers` безопасно перехватываются без краша при первом открытии мастера настройки.
-* **`PermissionHelper.grantAllPermissionsViaRoot()`**: добавлена выдача прав в 1 нажатие через Root (`pm grant` для `POST_NOTIFICATIONS`, `BLUETOOTH_*`, `ACCESS_*_LOCATION`, `*_EXTERNAL_STORAGE`; `cmd appops set` для `MANAGE_EXTERNAL_STORAGE`, `REQUEST_INSTALL_PACKAGES`, `ACCESS_RESTRICTED_SETTINGS`, `RUN_IN_BACKGROUND`, `RUN_ANY_IN_BACKGROUND`, `START_FOREGROUND`, `WAKE_LOCK`, `BOOT_COMPLETED`, `AUTO_START`; `dumpsys deviceidle whitelist`, `am set-standby-bucket active`, `cmd activity set-inactive false` для `com.lks.farmroot`, `com.termux` и пакета Happ).
-* **`RomOptimizer.openOemAutostartSettings()`**: для ColorOS на устройстве с root добавлен запуск `com.oplus.battery/com.oplus.startupapp.view.StartupAppListActivity` через `RootShell.exec` (обход `OPLUS_COMPONENT_SAFE`) с сохранением fallback-списка для MIUI/AOSP.
-* **`FarmStorage.kt` (`ensureTermuxInitialized`, `ensureTermuxDependencies`, `termuxRunAsApp`, `startFarmScript`)**:
-  * Автозапуск `com.termux/.app.TermuxActivity` при отсутствии bootstrap и установка `bash`, `curl`, `jq`, `coreutils` от UID Termux с группой `inet` (`3003`) и fallback для Magisk/AOSP.
-  * Глобально убран экспорт `LD_LIBRARY_PATH=$termuxPrefix/lib` (`env -u LD_LIBRARY_PATH` / `unset LD_LIBRARY_PATH`), чтобы `liblzma` из Termux не ломал `/system/bin/app_process` (`uiautomator`, `am`, `cmd`) на Android 15/16.
+#### 4. `[NABL13]` Архитектура «Два мозга ОС» (`AOSP (NABL4)` vs `ColorOS`)
+* **Раздельные движки в APK (`assets/farm/farm_V3.03.100_aosp.txt` и `farm_V3.03.100_coloros.txt`):**
+  * `farm_V3.03.100_aosp.txt` (`# FARM_OS_BRAIN=AOSP`): чистая проверенная основа 4-й сборки (`3cfd9aa`, `NABL4`), в которую перенесены только общие исправления приложения и отчётов (`STATUS_REPORTS_FILE`, многострочный `emit_app_event`, `build_status_text`, `generate_report` + автоотчёт при запуске, `set_report_interval`, `send_report`, подавление ложной `E04` без TG).
+  * `farm_V3.03.100_coloros.txt` (`# FARM_OS_BRAIN=COLOROS`): движок с полной адаптацией под ColorOS 16 / KernelSU Next.
+* **Две независимые ветки системного кода в приложении (`AppModels.kt`, `RomOptimizer.kt`, `AppPrefs.kt`, `FarmStorage.kt`, `BootAutostartReceiver.kt`, `FarmForegroundService.kt`, `VersionSyncManager.kt`):**
+  * Добавлен `OsBrainMode` (`AUTO`, `AOSP`, `COLOROS`) с DirectBoot-хранением (`bootPrefs`) и `RomOptimizer.recommendedOsBrain()`.
+  * При активном мозге `AOSP`: вызываются оригинальные ветки `NABL4` (установка `pkg install` через `su $TUID`, запуск через `nohup`, пакет `com.happproxy`, типы FGS `CONNECTED_DEVICE | DATA_SYNC`, классический `BootAutostartReceiver` без `service.d` и без `ServiceWatchdogReceiver`).
+  * При активном мозге `COLOROS`: работают все адаптации ColorOS 16 (KernelSU/Termux группа `3003`, `unset LD_LIBRARY_PATH`, cgroup-отвязанный wrapper, `DirectBoot`, `/data/adb/service.d`, `SPECIAL_USE` FGS, `WifiLock`, автопоиск пакетов Happ VPN).
+* **Автоопределение и ручное переключение (`OnboardingScreen.kt`, `SystemScreen.kt`, `FarmViewModel.kt`):**
+  * На Шаге 2 мастера настройки (`OnboardingScreen`) и в разделе `Система` (`SystemScreen`) добавлена карточка `OsBrainSelectorCard` и индикатор активного мозга, а `FarmViewModel.setOsBrainMode()` при переключении автоматически устанавливает нужный скрипт и перезапускает движок.
 
-#### 2. `[СОН / ЭКРАН / COLOROS 16]` Кнопка питания, потухание экрана и WakeLock
-* **`VersionSyncManager.kt` (`acquireTransferScreenLock`)**: заменён устаревший `PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP` на `PowerManager.PARTIAL_WAKE_LOCK` (`"farmroot:sync_transfer_lock"`), чтобы передача обновлений не удерживала экран и не будила дисплей.
-* **`MainShell.kt` (`keepScreenOnForSync`)**: `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` ограничивается только активной передачей чанков (`syncProgress.active == true`).
-* **`FarmForegroundService.kt` (`registerAlogsSystemMonitors`, `scheduleReactiveVpnHeal`, `pollJob`)**:
-  * Мониторинг `ACTION_SCREEN_OFF` / `ACTION_SCREEN_ON` работает постоянно; при ручном выключении экрана вне макроса сохраняется `lastUserScreenOffMs`, а `isRecentUserScreenOff(35_000L)` на 35 секунд блокирует реактивное пробуждение Happ VPN (`vpnHealJob?.cancel()`).
-* **`FarmStorage.kt` (`isHappInstalled`, `isHappVpnEnabled`, `openHappApp`, `tapHappPowerOnce`) и `farm_V3.03.100.txt` (`is_happ_vpn_enabled`, `happ_vpn_smart_connect`)**:
-  * `isHappVpnEnabled()` проверяет наличие установленного пакета Happ в системе.
-  * `input keyevent 224` отправляется только при реально погашенном экране (`!PowerManager.isInteractive` / `!is_screen_on`).
-
-#### 3. `[АВТОЗАПУСК / COLOROS 16 / ANDROID 15-16]` Надёжный автозапуск при старте ОС
-* **`AppPrefs.kt` (`cePrefsOrNull`, `bootPrefs`, `syncBootPrefsSnapshot`, `lastBootIdHandled`)**:
-  * Защищён доступ к CE `SharedPreferences` при `DirectBoot` (`UserManager.isUserUnlocked`), ключевые параметры дублируются в Device Protected Storage (`createDeviceProtectedStorageContext()`).
-* **`AndroidManifest.xml` и `BootAutostartReceiver.kt`**:
-  * Добавлены `android:directBootAware="true"`, `LOCKED_BOOT_COMPLETED`, `USER_UNLOCKED`, `AlarmManager.setAndAllowWhileIdle()` fallback через `ServiceWatchdogReceiver` и root fallback `am start-foreground-service` через `goAsync()`.
-  * В `FarmForegroundService.handleBootAutostart()` добавлена дедупликация по `/proc/sys/kernel/random/boot_id`.
-* **`FarmStorage.syncRootBootAutostartScript()`**:
-  * Автоматически создаёт `/data/adb/service.d/99-farmroot-autostart.sh` (KernelSU Next / Magisk / APatch), который ждёт `sys.boot_completed=1` и `/sdcard/farmvers`, выставляет whitelist/appops/`standby-bucket active` и запускает `FarmForegroundService` (`ACTION_BOOT_AUTOSTART`).
-
-#### 4. `[СОН / ФОНОВАЯ СТАБИЛЬНОСТЬ / COLOROS 16]` Защита от засыпания и убийства процесса
-* **`AndroidManifest.xml` и `FarmForegroundService.kt` (`startForegroundCompat`, `onTaskRemoved`, `onDestroy`)**:
-  * Добавлены `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` (`PROPERTY_SPECIAL_USE_FGS_SUBTYPE`), `android:stopWithTask="false"` и приоритет FGS `CONNECTED_DEVICE` → `SPECIAL_USE` → `DATA_SYNC` (без 6-часового дневного лимита `DATA_SYNC` на Android 15/16).
-  * Переопределён `onTaskRemoved()` и добавлен перезапуск в `onDestroy()` через `BootAutostartReceiver.scheduleWatchdogBackup()`.
-* **`ServiceWatchdogReceiver.kt`**: периодический `AlarmManager`-сторож каждые 3 минуты проверяет `FarmForegroundService.activeInstance` и восстанавливает службу при убийстве системой.
-* **`NotificationHelper.kt`**: канал службы переведён на `CH_SERVICE = "farm_service_v2"` с `IMPORTANCE_LOW` (`PRIORITY_LOW`) вместо `IMPORTANCE_MIN`.
-* **`FarmForegroundService.kt` (`acquireFarmLocks`, `applyBackgroundKeepAliveViaRoot`) и `farm_V3.03.100.txt` (`make_immortal`)**:
-  * Добавлен `WifiManager.WifiLock` (`WIFI_MODE_FULL_LOW_LATENCY` / `WIFI_MODE_FULL_HIGH_PERF`) в пару к `PARTIAL_WAKE_LOCK`.
-  * Keep-alive интервал сокращён с 30 минут до **5 минут**: выставляются `am set-standby-bucket active`, `cmd activity set-inactive false` и `oom_score_adj = -1000` для `com.lks.farmroot`, `com.termux` и PID-ов движка.
-
-#### 5. `[СКОРОСТЬ RS]` Мгновенный отклик UI и оптимизация снимков
-* **`FarmViewModel.kt` (`applyOptimisticAction`, `sendAction`) и `FarmRuntimeBus.kt` (`mutationSeq`)**:
-  * Синхронное оптимистичное обновление `FarmRuntimeBus.snapshot.value` до запуска IO-задачи для `toggle_bot`, `toggle_upgradeable`, `move_queue`, `delete_bot`, `pause`, `resume`, `set_*`, `delay_bot`, `reset_*` с защитой от перезаписи фоновым опросом через `mutationSeq`.
-* **`RomOptimizer.detect()`**: кэширование `RomProfile` (убраны повторные вызовы `getprop`).
-* **`FarmStorage.kt`, `FarmForegroundService.dispatchLocalAction()`, `FarmServerManager.broadcastSnapshot()`**:
-  * Убрано двойное построение `FarmSnapshot` за счёт передачи `prebuilt`; закэшированы `readVersions()`, `scriptVer` и 4-секундный root-кэш проверки `tun`.
-  * Медленные операции (`install_*`, `start_script`, `stop_script`, `reconnect_vpn`, `reboot_*`) вынесены из `actionLock`, а `resume` не блокируется синхронными тапами Happ VPN.
-* **`DcsComponents.kt` (`DcsSwitch`)**: ускорена анимация до `tween(110)`.
-
-#### 6. `[АВТОЗАПУСК ДВИЖКА]` Автоматический старт скрипта без ручного запуска
-* **`FarmForegroundService.kt` (`startFarmMode`, `onFarmResumedAsync`, `pollJob`)**:
-  * `startFarmMode()` сразу проверяет `isScriptProcessAlive()` и автоматически запускает скрипт при старте фермы (если `!prefs.scriptManuallyStopped`).
-  * Команда `resume` через `onFarmResumedAsync()` также гарантированно поднимает скрипт.
-* **`FarmStorage.kt` (`startFarmScript`, `stopFarmScript`, `isScriptProcessAlive`)**:
-  * Запуск через cgroup-отвязанный wrapper (`/sys/fs/cgroup/cgroup.procs`, `/dev/cpuctl/cgroup.procs`, `/dev/cpuset/cgroup.procs` + `setsid` + `oom_score_adj = -1000`), кэш готовности Termux (`termuxReadyConfirmed`) и флаг ручной остановки `scriptManuallyStopped`.
-
-#### 7. `[TELEGRAM / HAPP VPN / UI]` Надёжная отправка и исправления интерфейса (vs `NABL4`)
-* **Happ VPN (`FarmStorage.kt` + `farm_V3.03.100.txt`)**: динамический поиск пакета (`su.happ.proxyutility`, `com.happ.proxyutility`, `com.happproxy`, `com.happ.vpn`, `org.happ.proxy`), резолв Activity, проверка `tun`/`ppp`/`wg` в `/proc/net/dev`, адаптивные координаты по `wm size` и проверка цвета кольца кнопки по скриншоту (`isHappButtonLitByScreenshot`).
-* **Telegram (`farm_V3.03.100.txt`)**: `find_tg_ui_coords()` бьёт в правый край кнопки `Send` (без перекрытия `EditText`), пересчитывает координаты после клавиатуры, повторяет `tg://resolve` для кириллицы, а `dump_tg_ui()` использует `timeout` + fallback для `uiautomator`.
-* **UI и диагностика**: исправлен горизонтальный скролл вкладок в `LogsScreen.kt`, изолирован слой касаний `ModalNavigationDrawer` (`LocalSlideLayer` / `minActiveLayer`), убрана ложная ошибка `E04` при выключенном/ненастроенном TG-боте, добавлено авто-открытие мастера настройки при смене роли устройства.
+#### 5. `[NABL14]` Устранение утечки нажатий скрытых вкладок + актуализация описаний относительно `NABL9`
+* **Исправлена критическая утечка нажатий скрытых вкладок (`DcsComponents.kt`, `MainShell.kt`):**
+  * **Корневая причина:** в `TabHostContent` при переключении с `DASHBOARD` на `SYSTEM` скрытая вкладка пропускала стадию `measure()` через `layout(0, 0) {}`, поэтому `.onGloballyPositioned` на её кнопках не вызывался заново и цели в `SlideInteractionController.targets` оставались со старым `layer = 0` и координатами на экране. При пролистывании `SystemScreen` палец попадал в призрачные кнопки `DASHBOARD` (например, `run_full` и `reset_all`).
+  * **Решение:** в `dcsLayerBlocker`, `dcsSlideClickable` и `dcsTileTouchGlow` добавлена реактивная выгрузка из контроллера через `DisposableEffect(controller, id, isLayerActive)` и проверку `isLayerActive = slideLayer >= 0` (при переключении вкладки цели скрытой вкладки мгновенно удаляются через `unregister`), в `SlideInteractionController.hitTestBest` добавлен жёсткий фильтр `entry.layer < 0`, усилена отсечка вертикального скролла от слайда (`dy > 16f && dy > dx * 1.15f`), а в `TabHostContent` добавлен `.zIndex(...)` и блокировка `PointerEventPass.Initial` при `!active`.
+* **Актуализация `InfoModalDialog` и `RELEASE_NOTES.md` по правилу `versioning_rules.md`:**
+  * Базой сравнения выставлен последний актуальный релиз на GitHub (`NABL9`).
+  * Описание в окне «О программе» (`InfoModalDialog`) переписано простым пользовательским языком без перегрузки кодом, а в `RELEASE_NOTES.md` сохранена полная техническая детализация сборок `NABL10`–`NABL14`.
 
 ---
 
@@ -94,38 +87,28 @@
 
 ### 🏷️ Build Versioning & Indexes (`version_registry.txt`)
 
-* **Version:** `3.03.100` (`versionCode: 303107 → 303112`) · **Comparison:** **`NABL9 · RS`** vs **`NABL4`** (GitHub release)
-* **Indexes:** `NABL: Present` (`NABL9`), `RS: Present` (`⚡ Rabbit Speed`), `LS: Absent`, `ADM: Absent`, `A: Absent`
-* **Artifacts:** `FARM-ROOT_v3.03.100.apk`, `farm_V3.03.100.txt`
+* **Version:** `3.03.100` (`versionCode: 303112 → 303117`) · **Comparison:** **`NABL14 · RS`** vs latest GitHub release **`NABL9 · RS`** (`commit fffd294`)
+* **Indexes:** `NABL: Present` (`NABL14`), `RS: Present` (`⚡ Rabbit Speed`), `LS: Absent`, `ADM: Absent`, `A: Absent`
+* **Artifacts:** `FARM-ROOT_v3.03.100.apk`, `assets/farm/farm_V3.03.100_aosp.txt`, `assets/farm/farm_V3.03.100_coloros.txt`
 
-### ⚠️ Note on Sleep, Screen-Off & Autostart Bugs on ColorOS 16
+### 🔧 Technical Changelog (`NABL14 · RS` vs `NABL9` on GitHub)
 
-> **[Tag: SLEEP / SCREEN / COLOROS 16]**  
-> Issues with **power button screen-off**, **OS boot autostart**, and **background service sleeping/killing** occurred in a set of **ColorOS 16 / Android 16** behaviors (OnePlus PJE110 + KernelSU Next, Oplus App Freezer, and Android 15/16 `BOOT_COMPLETED` / `DATA_SYNC` FGS limits). Full **AOSP / RisingOS / LineageOS / Magisk / APatch** compatibility is preserved using standard Android APIs and universal root hooks.
-
-### 🔧 Code-Level Changes (`NABL9` vs `NABL4`)
-
-1. **[COLOROS 16 + AOSP] Android 16 Adaptation & Clean Termux:**
-   * Startup `EACCES` guard before storage permission grant; 1-tap `PermissionHelper.grantAllPermissionsViaRoot()` (`pm grant`, `appops`, `deviceidle whitelist`, `set-standby-bucket active`, `set-inactive false`); root-assisted `StartupAppListActivity` launch in `RomOptimizer.openOemAutostartSettings()`.
-   * Termux auto-initialization (`ensureTermuxInitialized`), `inet` (`3003`) group package installation (`ensureTermuxDependencies`), and `env -u LD_LIBRARY_PATH` so Termux `liblzma` never breaks `/system/bin/app_process` (`uiautomator`, `am`, `cmd`).
-2. **[SLEEP / SCREEN / COLOROS 16] Power Button & WakeLock Safety:**
-   * `VersionSyncManager.acquireTransferScreenLock()`: `SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP` → `PARTIAL_WAKE_LOCK`.
-   * `MainShell.kt`: `FLAG_KEEP_SCREEN_ON` scoped strictly to `syncProgress.active == true`.
-   * `FarmForegroundService.kt`: `ACTION_SCREEN_OFF` sets `lastUserScreenOffMs`, blocking reactive Happ VPN wake-ups for 35s (`isRecentUserScreenOff`).
-   * `FarmStorage.kt` & `farm_V3.03.100.txt`: `isHappVpnEnabled()` verifies Happ package installation; `input keyevent 224` runs only when the display is actually off (`!isInteractive` / `!is_screen_on`).
-3. **[BOOT AUTOSTART / COLOROS 16 / ANDROID 15-16]:**
-   * `AppPrefs.kt`: `cePrefsOrNull()` (`UserManager.isUserUnlocked` guard), DE storage (`bootPrefs`) mirror, and `boot_id` deduplication (`lastBootIdHandled`).
-   * `AndroidManifest.xml` & `BootAutostartReceiver.kt`: `directBootAware="true"`, `LOCKED_BOOT_COMPLETED`, `USER_UNLOCKED`, `AlarmManager` fallback via `ServiceWatchdogReceiver`, and root `am start-foreground-service` fallback.
-   * `FarmStorage.syncRootBootAutostartScript()`: manages `/data/adb/service.d/99-farmroot-autostart.sh` for KernelSU Next / Magisk / APatch.
-4. **[SLEEP / ANTI-KILL ARMOR / COLOROS 16]:**
-   * `AndroidManifest.xml` & `FarmForegroundService.kt`: `FOREGROUND_SERVICE_TYPE_SPECIAL_USE`, `android:stopWithTask="false"`, `CONNECTED_DEVICE` → `SPECIAL_USE` → `DATA_SYNC` priority, `onTaskRemoved()` / `onDestroy()` revival, `WifiManager.WifiLock`, and 3-min `ServiceWatchdogReceiver` `AlarmManager` ticks.
-   * `NotificationHelper.kt`: `CH_SERVICE = "farm_service_v2"` with `IMPORTANCE_LOW` (`PRIORITY_LOW`).
-   * `applyBackgroundKeepAliveViaRoot()` (every 5 min) & `make_immortal`: `am set-standby-bucket active`, `cmd activity set-inactive false`, `BOOT_COMPLETED`/`AUTO_START` appops, and `oom_score_adj = -1000` for app, Termux, and engine PIDs.
-5. **[RS UI SPEED]:**
-   * `FarmViewModel.applyOptimisticAction()` & `FarmRuntimeBus.mutationSeq` for instant UI updates without poll-loop revert.
-   * Cached `RomOptimizer.detect()`, single-pass `buildSnapshot(prebuilt)` in `dispatchLocalAction()`, cached `readVersions()` / `scriptVer` / 4s root `tun` check, non-blocking `resume`, and `tween(110)` in `DcsSwitch`.
-6. **[AUTO ENGINE LAUNCH]:**
-   * `FarmForegroundService.startFarmMode()` & `onFarmResumedAsync()` launch the script immediately (`!prefs.scriptManuallyStopped`); `FarmStorage.startFarmScript()` uses a cgroup-detached wrapper (`/sys/fs/cgroup/cgroup.procs`, `/dev/cpuctl/cgroup.procs`, `/dev/cpuset/cgroup.procs`, `setsid`, `oom_score_adj = -1000`).
-7. **[TELEGRAM / HAPP VPN / UI vs `NABL4`]:**
-   * Dynamic Happ package/activity resolution, `/proc/net/dev` `tun` check, `wm size` adaptive taps, and `isHappButtonLitByScreenshot()` ring verification.
-   * `find_tg_ui_coords()` right-edge `Send` tap, keyboard-shift coordinate refresh, Cyrillic `tg://resolve` retry, `uiautomator` timeouts, `LogsScreen` horizontal tab scroll fix, `ModalNavigationDrawer` layer isolation, clean diagnostics without false `E04`, and auto-onboarding on Role switch.
+1. **`[NABL10]` Section Speed, Layer Isolation, Report Intervals & Full System Notifications:**
+   * Converted `DashboardScreen` and `SystemScreen` to `LazyColumn`; moved `refreshLocalPermissionsAndChannels()` and `refreshPairedBtDevices()` onto `Dispatchers.IO`; cached `NotificationHelper.channelsInitialized`; eliminated redundant `su cat` spawns in `FarmStorage.readText()` / `readLinesSafe()`.
+   * Added report presets (`5m`–`2h`), custom parser with Cyrillic support (`AppModels.parseIntervalFlexible`), live countdown (`nextReportEpoch`), and `set_report_interval` command in the shell engine resetting `NEXT_REPORT`.
+   * Preserved newlines in `emit_app_event()`, wrote full `V2.9.3.26` multi-line `build_status_text()` reports to `status_reports.jsonl`, rendered them via `BigTextStyle` system notifications even when Telegram is off, synced them via `Protocol.kt`, and added the **Reports** tab in `LogsScreen`.
+2. **`[NABL11]` Zero-Freeze UI (1–4s Fix), V2.9.3.26 Reports Form & Watchdog Stability:**
+   * Replaced blocking Main-Thread disk/Bluetooth socket writes in `ALogger.kt` with `ConcurrentLinkedQueue` + single background `farm-alogs-io` executor + 300ms throttled UI emissions + `currentTailText(80)`.
+   * Added persistent `TabHostContent` in `MainShell.kt`, removed `AnimatedVisibility` layout thrashing on `FloatingPillNavBar`, replaced `UUID.randomUUID()` with `AtomicLong` in `DcsComponents.kt`, cached 30s SIM lookups in `RomOptimizer.kt`, isolated 1s bot countdowns in `BotBatchCountdownText` (`BotsScreen.kt`), and chunked log rendering by 25 lines in `LogsScreen.kt`.
+   * Filtered legacy `"Статус фермы обновлён"` stubs in `FarmStorage.readEvents()`, added `ensureInitialStatusReport()` at startup, and placed a live `V2.9.3.26` form card at the top of `Logs -> Reports`.
+   * Hardened `farm_V3.03.100_coloros.txt` against 63–146s `E06` hangs: added explicit `timeout` guards on `curl`, `dumpsys`, `su -c`, and cached `pm list packages`; added `touch_heartbeat <stage>` + `CORE_STAGE_FILE` inside `wait_happ_vpn_state` / `reconnect_happ_vpn`; raised `HEARTBEAT_TIMEOUT` to `90s` (`TERM -> KILL`) and `LOW_BAT_COOLDOWN` to `600s`.
+3. **`[NABL12]` Nav Bar Slide, Unfrozen Burger Drawer & Single-Tap Tabs:**
+   * Restored `key(item.tab)`, `rememberSlideTargetState()`, `slideState.slideTouches`, and `.dcsSlideClickable(..., triggerOnSlide = true, showIndication = false)` on `FloatingPillNavBar`.
+   * Removed Main-pass event consumption from `dcsLayerBlocker` and detached `dcsLayerBlocker` from `DcsDrawerContent`, establishing clean 3-tier layering (`0 = tabs`, `1 = navbar/popups`, `2 = open drawer`, `3 = modals`), upgrading drawer language toggles to `dcsTileTouchGlow`, and updating `SlideInteractionController` (removed aggressive `dx > 20f` non-target hijack, cleared `suppressClicksUntilMs` on `onPointerDown`, enforced `startLayer`, kept left screen edge free for drawer swipe-open, and cleared out-of-bounds glow in `dcsTrackPointerGlow`).
+4. **`[NABL13]` Dual OS Brain Architecture (`AOSP NABL4` vs `ColorOS`):**
+   * Packaged two independent engines: `farm_V3.03.100_aosp.txt` (exact `NABL4` base `3cfd9aa` with only app/report `V2.9.3.26` fixes ported) and `farm_V3.03.100_coloros.txt` (ColorOS 16 / KernelSU Next adaptation).
+   * Branched OS-specific system code across `AppModels.kt` (`OsBrainMode`), `RomOptimizer.kt` (`recommendedOsBrain()`), `AppPrefs.kt` (DirectBoot `bootPrefs` support), `FarmStorage.kt` (`checkAndInstallDependenciesAosp()`, `nohup` launch vs wrapper, Happ resolution, `service.d`), `BootAutostartReceiver.kt`, `FarmForegroundService.kt` (`startForegroundCompat()`, `applyBackgroundKeepAliveViaRoot()`, `ServiceWatchdogReceiver`, `handleBootAutostart()`), and `VersionSyncManager.kt`.
+   * Added `OsBrainSelectorCard` in Onboarding Step 2 and `SystemScreen` + automatic engine re-installation via `FarmViewModel.setOsBrainMode()`.
+5. **`[NABL14]` Hidden-Tab Ghost Click Elimination & NABL9 Baseline Alignment:**
+   * Fixed ghost clicks from hidden tabs (e.g., `DASHBOARD` buttons triggering while scrolling `SYSTEM`) caused by `TabHostContent` skipping child `measure()` and leaving stale `layer = 0` bounds in `SlideInteractionController.targets`: added `isLayerActive = slideLayer >= 0` reactive unregistration in `DisposableEffect` across `dcsLayerBlocker`, `dcsSlideClickable`, and `dcsTileTouchGlow`, enforced `entry.layer < 0` exclusion in `hitTestBest`, tightened scroll cancellation (`dy > 16f && dy > dx * 1.15f`), and added `.zIndex(...)` + `!active` pointer blocking in `TabHostContent`.
+   * Aligned `InfoModalDialog` and `RELEASE_NOTES.md` baseline against the actual latest GitHub release (`NABL9`), keeping `InfoModalDialog` in plain user-friendly wording and `RELEASE_NOTES.md` in full technical detail.

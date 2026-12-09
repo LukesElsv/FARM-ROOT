@@ -118,6 +118,26 @@ class AppPrefs(context: Context) {
             bootPrefs.edit().putInt("boot_autostart_delay_sec", v).apply()
         }
 
+    var osBrainMode: OsBrainMode
+        get() = OsBrainMode.fromId(
+            cePrefsOrNull()?.getString("os_brain_mode", null)
+                ?: bootPrefs.getString("os_brain_mode", OsBrainMode.AUTO.id)
+        )
+        set(value) {
+            cePrefsOrNull()?.edit()?.putString("os_brain_mode", value.id)?.apply()
+            bootPrefs.edit().putString("os_brain_mode", value.id).apply()
+        }
+
+    fun effectiveOsBrain(): OsBrainMode = when (osBrainMode) {
+        OsBrainMode.AOSP -> OsBrainMode.AOSP
+        OsBrainMode.COLOROS -> OsBrainMode.COLOROS
+        OsBrainMode.AUTO -> RomOptimizer.recommendedOsBrain()
+    }
+
+    fun isColorOsBrain(): Boolean = effectiveOsBrain() == OsBrainMode.COLOROS
+
+    fun isAospBrain(): Boolean = effectiveOsBrain() == OsBrainMode.AOSP
+
     var scriptManuallyStopped: Boolean
         get() = ce().getBoolean("script_manually_stopped", false)
         set(value) {
@@ -187,10 +207,25 @@ class AppPrefs(context: Context) {
         val ceP = cePrefsOrNull() ?: return
         bootPrefs.edit()
             .putString("role", DeviceRole.fromId(ceP.getString("role", DeviceRole.UNSET.id)).id)
+            .putString("os_brain_mode", OsBrainMode.fromId(ceP.getString("os_brain_mode", OsBrainMode.AUTO.id)).id)
             .putBoolean("onboarding_done", ceP.getBoolean("onboarding_done", false))
             .putBoolean("boot_autostart_enabled", ceP.getBoolean("boot_autostart_enabled", true))
             .putInt("boot_autostart_delay_sec", ceP.getInt("boot_autostart_delay_sec", 10))
             .apply()
+    }
+
+    fun readBootOsBrainMode(): OsBrainMode =
+        OsBrainMode.fromId(
+            bootPrefs.getString(
+                "os_brain_mode",
+                cePrefsOrNull()?.getString("os_brain_mode", OsBrainMode.AUTO.id) ?: OsBrainMode.AUTO.id
+            )
+        )
+
+    fun readBootEffectiveOsBrain(): OsBrainMode = when (readBootOsBrainMode()) {
+        OsBrainMode.AOSP -> OsBrainMode.AOSP
+        OsBrainMode.COLOROS -> OsBrainMode.COLOROS
+        OsBrainMode.AUTO -> RomOptimizer.recommendedOsBrain()
     }
 
     fun readBootRole(): DeviceRole =

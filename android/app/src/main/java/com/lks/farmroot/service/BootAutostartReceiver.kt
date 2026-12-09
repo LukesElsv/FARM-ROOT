@@ -10,11 +10,32 @@ import android.os.SystemClock
 import com.lks.farmroot.core.ALogger
 import com.lks.farmroot.core.AppPrefs
 import com.lks.farmroot.core.DeviceRole
+import com.lks.farmroot.core.OsBrainMode
 import com.lks.farmroot.core.RootShell
 
 class BootAutostartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val act = intent?.action ?: return
+        val prefs = AppPrefs(context)
+        prefs.syncBootPrefsSnapshot()
+        val isColorOs = prefs.readBootEffectiveOsBrain() == OsBrainMode.COLOROS
+
+        // AOSP brain: exact NABL4 boot triggers without DirectBoot / Alarm / root MainActivity relaunch
+        if (!isColorOs) {
+            if (act == Intent.ACTION_BOOT_COMPLETED ||
+                act == "android.intent.action.QUICKBOOT_POWERON" ||
+                act == "com.htc.intent.action.QUICKBOOT_POWERON" ||
+                act == Intent.ACTION_MY_PACKAGE_REPLACED
+            ) {
+                if (prefs.readBootRole() == DeviceRole.FARM && prefs.readBootAutostartEnabled()) {
+                    FarmForegroundService.start(context, FarmForegroundService.ACTION_BOOT_AUTOSTART)
+                } else if (prefs.readBootRole() != DeviceRole.UNSET && prefs.readBootOnboardingDone()) {
+                    FarmForegroundService.start(context, FarmForegroundService.ACTION_START)
+                }
+            }
+            return
+        }
+
         if (act != Intent.ACTION_BOOT_COMPLETED &&
             act != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
             act != Intent.ACTION_USER_UNLOCKED &&
@@ -25,8 +46,6 @@ class BootAutostartReceiver : BroadcastReceiver() {
             return
         }
 
-        val prefs = AppPrefs(context)
-        prefs.syncBootPrefsSnapshot()
         val role = prefs.readBootRole()
         val onboarded = prefs.readBootOnboardingDone()
         val bootEnabled = prefs.readBootAutostartEnabled()

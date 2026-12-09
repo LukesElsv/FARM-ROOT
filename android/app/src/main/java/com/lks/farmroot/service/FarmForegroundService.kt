@@ -202,12 +202,28 @@ class FarmForegroundService : Service() {
         }
     }
 
+    private fun isColorOs(): Boolean = prefs.isColorOsBrain()
+
     private fun startForegroundCompat() {
         val notif = NotificationHelper.buildServiceNotification(
             this,
             "FARM-ROOT 3.03.100",
             if (prefs.role == DeviceRole.FARM) "Ферма активна (BT + Wi-Fi)" else "Админ-подключение активно"
         )
+        if (!isColorOs()) {
+            // AOSP brain (NABL4): standard foreground service types
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                if (PermissionHelper.isBluetoothGranted(this)) {
+                    type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                }
+                if (type != 0) startForeground(NotificationHelper.NOTIF_ID_SERVICE, notif, type)
+                else startForeground(NotificationHelper.NOTIF_ID_SERVICE, notif)
+            } else {
+                startForeground(NotificationHelper.NOTIF_ID_SERVICE, notif)
+            }
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val candidates = buildList {
                 if (PermissionHelper.isBluetoothGranted(this@FarmForegroundService)) {
@@ -242,7 +258,9 @@ class FarmForegroundService : Service() {
         }
 
         ensureRoleMode()
-        ServiceWatchdogReceiver.scheduleNextTick(this)
+        if (isColorOs()) {
+            ServiceWatchdogReceiver.scheduleNextTick(this)
+        }
         if (action == ACTION_RECONNECT_ADMIN) {
             adminClient?.reconnectNow()
         }
@@ -278,6 +296,7 @@ class FarmForegroundService : Service() {
         } catch (t: Throwable) {
             ALogger.log("PWR", "[FARM] Failed to acquire wake lock: ${t.message}")
         }
+        if (!isColorOs()) return
         try {
             if (farmWifiLock?.isHeld != true) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -315,6 +334,21 @@ class FarmForegroundService : Service() {
     private fun applyBackgroundKeepAliveViaRoot() {
         scope.launch {
             try {
+                if (!isColorOs()) {
+                    // AOSP brain (NABL4)
+                    RootShell.exec(
+                        "for pkg in com.lks.farmroot com.termux com.happproxy; do " +
+                            "dumpsys deviceidle whitelist +\$pkg >/dev/null 2>&1 || true; " +
+                            "cmd appops set \$pkg RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true; " +
+                            "cmd appops set \$pkg RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true; " +
+                            "done; " +
+                            "for p in \$(pidof com.lks.farmroot com.termux 2>/dev/null); do " +
+                            "echo -1000 > /proc/\$p/oom_score_adj 2>/dev/null || true; " +
+                            "done",
+                        6L
+                    )
+                    return@launch
+                }
                 val happPkg = storage.happPackage()
                 RootShell.exec(
                     "for pkg in com.lks.farmroot com.termux $happPkg; do " +
@@ -375,15 +409,20 @@ class FarmForegroundService : Service() {
         storage.resumeIfAdminPaused()
         NotificationHelper.clearPinnedAdminDisconnect(this)
         scope.launch {
-            try {
-                storage.ensureTermuxInitialized()
-            } catch (_: Throwable) {
+            if (isColorOs()) {
+                try {
+                    storage.ensureTermuxInitialized()
+                } catch (_: Throwable) {
+                }
+                try {
+                    storage.syncRootBootAutostartScript()
+                } catch (_: Throwable) {
+                }
+            } else {
+                storage.syncRootBootAutostartScript()
             }
             val updated = storage.syncBundledV303ScriptIfUpdated()
-            try {
-                storage.syncRootBootAutostartScript()
-            } catch (_: Throwable) {
-            }
+            storage.ensureInitialStatusReport()
             if (!bootAutostartInProgress && prefs.onboardingDone && !prefs.scriptManuallyStopped && !FarmPaths.safeModeFile.exists()) {
                 val alive = storage.isScriptProcessAlive()
                 if (updated && alive && !isMacroRunningNow()) {
@@ -685,6 +724,39 @@ class FarmForegroundService : Service() {
 
     private fun handleBootAutostart() {
         if (prefs.readBootRole() != DeviceRole.FARM || !prefs.readBootAutostartEnabled()) return
+        if (!isColorOs()) {
+            // AOSP brain (NABL4)
+            val delaySec = prefs.readBootAutostartDelaySec().coerceIn(3, 300)
+            scope.launch {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "farmroot:boot_autostart")
+                try {
+                    wl?.acquire((delaySec + 45) * 1000L)
+                    delay(delaySec * 1000L)
+                    val (vpnOk, vpnMsg) = storage.runHappVpnTaps(1, returnToApp = false)
+                    val (ok, msg) = storage.startFarmScript()
+                    RootShell.exec("am start -n com.lks.farmroot/.MainActivity >/dev/null 2>&1 || true", 4L)
+                    val ev = FarmEvent(
+                        id = System.currentTimeMillis(),
+                        tsEpoch = System.currentTimeMillis() / 1000L,
+                        severity = if (ok) Severity.INFO else Severity.HIGH,
+                        code = "BOOT_AUTO",
+                        title = if (ok) "Автозапуск выполнен" else "Ошибка автозапуска",
+                        message = "${if (vpnOk) "Happ VPN включён" else vpnMsg} · $msg (${delaySec}с)"
+                    )
+                    FarmRuntimeBus.emitPopup(ev)
+                    NotificationHelper.postEventNotification(
+                        this@FarmForegroundService,
+                        prefs,
+                        storage.isQuietModeActive(),
+                        ev
+                    )
+                } finally {
+                    try { if (wl?.isHeld == true) wl.release() } catch (_: Throwable) {}
+                }
+            }
+            return
+        }
         val bootId = currentBootId()
         synchronized(bootLock) {
             if (prefs.lastBootIdHandled == bootId) {
@@ -758,6 +830,7 @@ class FarmForegroundService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        if (!isColorOs()) return
         try {
             if (prefs.readBootOnboardingDone() && prefs.readBootRole() != DeviceRole.UNSET) {
                 BootAutostartReceiver.scheduleWatchdogBackup(applicationContext, ACTION_START, 1_200L)
@@ -782,11 +855,13 @@ class FarmForegroundService : Service() {
         netCallback = null
         stopModeManagers()
         scope.cancel()
-        try {
-            if (prefs.readBootOnboardingDone() && prefs.readBootRole() != DeviceRole.UNSET) {
-                BootAutostartReceiver.scheduleWatchdogBackup(applicationContext, ACTION_START, 2_500L)
+        if (isColorOs()) {
+            try {
+                if (prefs.readBootOnboardingDone() && prefs.readBootRole() != DeviceRole.UNSET) {
+                    BootAutostartReceiver.scheduleWatchdogBackup(applicationContext, ACTION_START, 2_500L)
+                }
+            } catch (_: Throwable) {
             }
-        } catch (_: Throwable) {
         }
         super.onDestroy()
     }

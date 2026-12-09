@@ -25,13 +25,13 @@ object FarmScheduleFormat {
                 return (h * 3600L + m * 60L).coerceAtLeast(60L)
             }
         }
-        val unitMatch = Regex("^(\\d+)([mMhHsS])$").matchEntire(raw)
+        val unitMatch = Regex("^(\\d+)([mMhHsSмМчЧсС])$").matchEntire(raw)
         if (unitMatch != null) {
             val n = unitMatch.groupValues[1].toLongOrNull() ?: return null
             val sec = when (unitMatch.groupValues[2].lowercase()) {
-                "m" -> n * 60L
-                "h" -> n * 3600L
-                "s" -> n
+                "m", "м" -> n * 60L
+                "h", "ч" -> n * 3600L
+                "s", "с" -> n
                 else -> return null
             }
             return sec.coerceAtLeast(60L)
@@ -112,6 +112,16 @@ enum class DeviceRole(val id: String) {
     }
 }
 
+enum class OsBrainMode(val id: String) {
+    AUTO("auto"),
+    AOSP("aosp"),
+    COLOROS("coloros");
+
+    companion object {
+        fun fromId(v: String?): OsBrainMode = entries.firstOrNull { it.id == v } ?: AUTO
+    }
+}
+
 enum class TransportType(val id: String) {
     BLUETOOTH("bluetooth"),
     WIFI("wifi");
@@ -168,6 +178,14 @@ data class BotInfo(
     val upgradeable: Boolean,
     val stock: Boolean,
     val batches: List<BotBatch>
+)
+
+@Immutable
+data class StatusReportItem(
+    val id: Long,
+    val tsEpoch: Long,
+    val title: String,
+    val body: String
 )
 
 @Immutable
@@ -280,6 +298,7 @@ data class FarmSnapshot(
     val chargeTimeRemainingSec: Long = -1L,
     val language: String = "RU",
     val reportIntervalSec: Long = 3600L,
+    val nextReportEpoch: Long = 0L,
     val autostartEnabled: Boolean = false,
     val autostartIntervalSec: Long = 3600L,
     val screenOffEnabled: Boolean = false,
@@ -303,6 +322,7 @@ data class FarmSnapshot(
     val diagReport: String = "",
     val versions: List<VersionItem> = emptyList(),
     val events: List<FarmEvent> = emptyList(),
+    val statusReports: List<StatusReportItem> = emptyList(),
     val serverIp: String = "",
     val serverPort: Int = 30310,
     val farmDeviceName: String = "",

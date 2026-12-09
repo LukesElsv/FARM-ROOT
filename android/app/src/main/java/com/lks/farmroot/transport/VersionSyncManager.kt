@@ -203,7 +203,8 @@ class VersionSyncManager(
             val ver = parseVersionTag(txt).ifBlank { "V3.03.100" }
             return "farm_${ver}.txt" to txt
         }
-        val assetTxt = context.assets.open("farm/farm_V3.03.100.txt").bufferedReader().use { it.readText() }
+        val assetPath = storage?.bundledAssetName() ?: "farm/farm_V3.03.100_aosp.txt"
+        val assetTxt = context.assets.open(assetPath).bufferedReader().use { it.readText() }
         val ver = parseVersionTag(assetTxt).ifBlank { "V3.03.100" }
         return "farm_${ver}.txt" to assetTxt
     }

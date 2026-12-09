@@ -32,24 +32,6 @@ fun BotsScreen(
     var showAddBot by remember { mutableStateOf(false) }
     var editingBot by remember { mutableStateOf<BotInfo?>(null) }
 
-    var nowEpoch by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowEpoch = System.currentTimeMillis() / 1000L
-            delay(1000L)
-        }
-    }
-
-    fun formatLeft(target: Long): String {
-        if (target <= 0L) return if (isEn) "Ready" else "Готов"
-        val diff = target - nowEpoch
-        if (diff <= 0L) return if (isEn) "Ready" else "Готов"
-        val h = diff / 3600
-        val m = (diff % 3600) / 60
-        val s = diff % 60
-        return "%02d:%02d:%02d".format(h, m, s)
-    }
-
     fun formatInterval(sec: Long): String = FarmScheduleFormat.formatIntervalHuman(sec, isEn)
 
     LazyColumn(
@@ -173,12 +155,10 @@ fun BotsScreen(
                                         fontSize = 12.sp,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Text(
-                                        text = formatLeft(batch.nextTargetEpoch),
-                                        color = theme.accent,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
+                                    BotBatchCountdownText(
+                                        targetEpoch = batch.nextTargetEpoch,
+                                        isEn = isEn,
+                                        color = theme.accent
                                     )
                                 }
                             }
@@ -294,11 +274,18 @@ fun BotsScreen(
 
     editingBot?.let { bot ->
         val freshBot = snapshot.bots.firstOrNull { it.id == bot.id } ?: bot
+        var dialogNowEpoch by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+        LaunchedEffect(freshBot.id) {
+            while (true) {
+                dialogNowEpoch = System.currentTimeMillis() / 1000L
+                delay(1000L)
+            }
+        }
         EditBotDialog(
             bot = freshBot,
             theme = theme,
             isEn = isEn,
-            nowEpoch = nowEpoch,
+            nowEpoch = dialogNowEpoch,
             onDismiss = { editingBot = null },
             onSaveMeta = { name, icon, domain ->
                 vm.sendAction(
@@ -342,6 +329,38 @@ fun BotsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun BotBatchCountdownText(
+    targetEpoch: Long,
+    isEn: Boolean,
+    color: Color
+) {
+    var nowEpoch by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    LaunchedEffect(targetEpoch) {
+        while (true) {
+            nowEpoch = System.currentTimeMillis() / 1000L
+            delay(1000L)
+        }
+    }
+    val text = if (targetEpoch <= 0L) {
+        if (isEn) "Ready" else "Готов"
+    } else {
+        val diff = targetEpoch - nowEpoch
+        if (diff <= 0L) {
+            if (isEn) "Ready" else "Готов"
+        } else {
+            "%02d:%02d:%02d".format(diff / 3600L, (diff % 3600L) / 60L, diff % 60L)
+        }
+    }
+    Text(
+        text = text,
+        color = color,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 12.sp
+    )
 }
 
 private enum class BatchUiMode {

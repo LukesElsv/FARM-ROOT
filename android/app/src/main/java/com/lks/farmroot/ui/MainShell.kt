@@ -25,6 +25,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -141,9 +145,14 @@ fun MainShell(vm: FarmViewModel) {
     val drawerOverlayActive = drawerState.currentValue != DrawerValue.Closed ||
         drawerState.targetValue != DrawerValue.Closed ||
         drawerState.isOpen
+    val modalOverlayActive = busyText != null ||
+        pendingSync != null ||
+        syncProgress.active ||
+        pendingAdminJoin != null ||
+        showInfoModal
     val minActiveSlideLayer = when {
-        busyText != null -> 2
-        drawerOverlayActive -> 1
+        modalOverlayActive -> 3
+        drawerOverlayActive -> 2
         else -> 0
     }
 
@@ -172,7 +181,7 @@ fun MainShell(vm: FarmViewModel) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 drawerContent = {
-                    CompositionLocalProvider(LocalSlideLayer provides 1) {
+                    CompositionLocalProvider(LocalSlideLayer provides 2) {
                         DcsDrawerContent(
                             theme = theme,
                             settings = settings,
@@ -236,39 +245,20 @@ fun MainShell(vm: FarmViewModel) {
                                     .weight(1f)
                                     .fillMaxHeight()
                             ) {
-                                when (currentTab) {
-                                    AppTab.DASHBOARD -> DashboardScreen(
-                                        vm = vm,
-                                        theme = theme,
-                                        settings = settings,
-                                        snapshot = snapshot,
-                                        linkStatus = linkStatus,
-                                        onOpenTab = { tab ->
-                                            if (tab != currentTab) {
-                                                vm.logUiNavigation("Tab ${currentTab.name} -> ${tab.name} (Quick)")
-                                            }
-                                            currentTab = tab
+                                TabHostContent(
+                                    currentTab = currentTab,
+                                    vm = vm,
+                                    theme = theme,
+                                    settings = settings,
+                                    snapshot = snapshot,
+                                    linkStatus = linkStatus,
+                                    onOpenTab = { tab ->
+                                        if (tab != currentTab) {
+                                            vm.logUiNavigation("Tab ${currentTab.name} -> ${tab.name} (Quick)")
                                         }
-                                    )
-                                    AppTab.BOTS -> BotsScreen(
-                                        vm = vm,
-                                        theme = theme,
-                                        settings = settings,
-                                        snapshot = snapshot
-                                    )
-                                    AppTab.LOGS -> LogsScreen(
-                                        vm = vm,
-                                        theme = theme,
-                                        settings = settings,
-                                        snapshot = snapshot
-                                    )
-                                    AppTab.SYSTEM -> SystemScreen(
-                                        vm = vm,
-                                        theme = theme,
-                                        settings = settings,
-                                        snapshot = snapshot
-                                    )
-                                }
+                                        currentTab = tab
+                                    }
+                                )
                             }
                         }
 
@@ -278,14 +268,16 @@ fun MainShell(vm: FarmViewModel) {
                                 .statusBarsPadding()
                                 .padding(top = 6.dp, end = 12.dp)
                         ) {
-                            PopupOverlay(
-                                popups = popups,
-                                adminDisconnected = snapshot.adminDisconnected,
-                                isFarm = settings.role == DeviceRole.FARM,
-                                isEn = isEn,
-                                onDismissPopup = { vm.dismissPopup(it) },
-                                onResumeLocally = { vm.sendAction("resume") }
-                            )
+                            CompositionLocalProvider(LocalSlideLayer provides 1) {
+                                PopupOverlay(
+                                    popups = popups,
+                                    adminDisconnected = snapshot.adminDisconnected,
+                                    isFarm = settings.role == DeviceRole.FARM,
+                                    isEn = isEn,
+                                    onDismissPopup = { vm.dismissPopup(it) },
+                                    onResumeLocally = { vm.sendAction("resume") }
+                                )
+                            }
                         }
                     } else {
                         Column(
@@ -367,80 +359,65 @@ fun MainShell(vm: FarmViewModel) {
                                 }
                             }
 
-                            // Main screen content
+                            // Main screen content (keeps visited tabs alive with zero re-composition lag)
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                when (currentTab) {
-                                    AppTab.DASHBOARD -> DashboardScreen(
-                                        vm = vm,
-                                        theme = theme,
-                                        settings = settings,
-                                        snapshot = snapshot,
-                                        linkStatus = linkStatus,
-                                        onOpenTab = { tab ->
-                                            if (tab != currentTab) {
-                                                vm.logUiNavigation("Tab ${currentTab.name} -> ${tab.name} (Quick)")
-                                            }
-                                            currentTab = tab
+                                TabHostContent(
+                                    currentTab = currentTab,
+                                    vm = vm,
+                                    theme = theme,
+                                    settings = settings,
+                                    snapshot = snapshot,
+                                    linkStatus = linkStatus,
+                                    onOpenTab = { tab ->
+                                        if (tab != currentTab) {
+                                            vm.logUiNavigation("Tab ${currentTab.name} -> ${tab.name} (Quick)")
                                         }
-                                    )
-                                    AppTab.BOTS -> BotsScreen(
-                                        vm = vm,
-                                        theme = theme,
-                                        settings = settings,
-                                        snapshot = snapshot
-                                    )
-                                    AppTab.LOGS -> LogsScreen(
-                                        vm = vm,
-                                        theme = theme,
-                                        settings = settings,
-                                        snapshot = snapshot
-                                    )
-                                    AppTab.SYSTEM -> SystemScreen(
-                                        vm = vm,
-                                        theme = theme,
-                                        settings = settings,
-                                        snapshot = snapshot
-                                    )
-                                }
+                                        currentTab = tab
+                                    }
+                                )
                             }
                         }
 
-                        // Top Disappearing Color-Coded Popups + Admin Disconnect Red Banner
+                        // Top Disappearing Color-Coded Popups + Admin Disconnect Red Banner (Layer 1)
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .statusBarsPadding()
                                 .padding(top = 62.dp)
                         ) {
-                            PopupOverlay(
-                                popups = popups,
-                                adminDisconnected = snapshot.adminDisconnected,
-                                isFarm = settings.role == DeviceRole.FARM,
-                                isEn = isEn,
-                                onDismissPopup = { vm.dismissPopup(it) },
-                                onResumeLocally = { vm.sendAction("resume") }
-                            )
+                            CompositionLocalProvider(LocalSlideLayer provides 1) {
+                                PopupOverlay(
+                                    popups = popups,
+                                    adminDisconnected = snapshot.adminDisconnected,
+                                    isFarm = settings.role == DeviceRole.FARM,
+                                    isEn = isEn,
+                                    onDismissPopup = { vm.dismissPopup(it) },
+                                    onResumeLocally = { vm.sendAction("resume") }
+                                )
+                            }
                         }
 
-                        // SukiSU-Style Floating Pill Bottom Navigation Dock
-                        FloatingPillNavBar(
-                            theme = theme,
-                            currentTab = currentTab,
-                            isEn = isEn,
-                            botsCount = snapshot.bots.size,
-                            eventsCount = snapshot.events.count { it.severity == Severity.CRITICAL || it.severity == Severity.HIGH },
-                            onSelect = { tab ->
-                                if (tab != currentTab) {
-                                    vm.logUiNavigation("Tab ${currentTab.name} -> ${tab.name}")
-                                }
-                                currentTab = tab
-                                vm.haptics.play(HapticPattern.TAP)
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                        )
+                        // SukiSU-Style Floating Pill Bottom Navigation Dock (Isolated Sandwich Layer 1)
+                        CompositionLocalProvider(LocalSlideLayer provides 1) {
+                            FloatingPillNavBar(
+                                theme = theme,
+                                currentTab = currentTab,
+                                isEn = isEn,
+                                botsCount = snapshot.bots.size,
+                                eventsCount = snapshot.events.count { it.severity == Severity.CRITICAL || it.severity == Severity.HIGH },
+                                onSelect = { tab ->
+                                    if (tab != currentTab) {
+                                        vm.logUiNavigation("Tab ${currentTab.name} -> ${tab.name}")
+                                    }
+                                    currentTab = tab
+                                    vm.haptics.play(HapticPattern.TAP)
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -779,7 +756,13 @@ private fun FloatingPillNavBar(
     )
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .dcsLayerBlocker(layer = 1)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {},
         shape = RoundedCornerShape(32.dp),
         color = theme.surface.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, theme.border),
@@ -793,78 +776,171 @@ private fun FloatingPillNavBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEach { item ->
-                val active = currentTab == item.tab
-                val slideState = rememberSlideTargetState()
-                val touchState = rememberTouchGlowState()
-                val pressed by remember {
-                    derivedStateOf { touchState.pressed.value || slideState.slidePressed.value }
-                }
-                val fingerAlphaState = androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (pressed) 0.95f else 0f,
-                    animationSpec = androidx.compose.animation.core.tween(if (pressed) 75 else 210),
-                    label = "nav_glow"
-                )
-                val navScale by androidx.compose.animation.core.animateFloatAsState(
-                    targetValue = if (pressed) 0.93f else 1f,
-                    label = "nav_scale"
-                )
-                val bg by animateColorAsState(
-                    if (active) theme.accentSoft else Color.Transparent,
-                    label = "nav_bg"
-                )
-                Surface(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            scaleX = navScale
-                            scaleY = navScale
-                        }
-                        .clip(RoundedCornerShape(24.dp))
-                        .dcsTrackPointerGlow(touchState, true)
-                        .dcsFingerGlowState(touchState.touches, slideState.slideTouches, fingerAlphaState, theme, cornerRadius = 24.dp)
-                        .dcsSlideClickable(enabled = true, slideState = slideState) { onSelect(item.tab) },
-                    shape = RoundedCornerShape(24.dp),
-                    color = bg
-                ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (active) 16.dp else 14.dp,
-                            vertical = 10.dp
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                key(item.tab) {
+                    val active = currentTab == item.tab
+                    val slideState = rememberSlideTargetState()
+                    val touchState = rememberTouchGlowState()
+                    val pressed by remember {
+                        derivedStateOf { touchState.pressed.value || slideState.slidePressed.value }
+                    }
+                    val fingerAlphaState = androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (pressed) 0.95f else 0f,
+                        animationSpec = androidx.compose.animation.core.tween(if (pressed) 60 else 160),
+                        label = "nav_glow"
+                    )
+                    val navScale by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (pressed) 0.93f else 1f,
+                        animationSpec = androidx.compose.animation.core.tween(80),
+                        label = "nav_scale"
+                    )
+                    val bg by animateColorAsState(
+                        targetValue = if (active) theme.accentSoft else Color.Transparent,
+                        animationSpec = androidx.compose.animation.core.tween(110),
+                        label = "nav_bg"
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = navScale
+                                scaleY = navScale
+                            }
+                            .clip(RoundedCornerShape(24.dp))
+                            .dcsTrackPointerGlow(touchState, true)
+                            .dcsFingerGlowState(touchState.touches, slideState.slideTouches, fingerAlphaState, theme, cornerRadius = 24.dp)
+                            .dcsSlideClickable(
+                                enabled = true,
+                                triggerOnSlide = true,
+                                slideState = slideState,
+                                showIndication = false
+                            ) { onSelect(item.tab) },
+                        shape = RoundedCornerShape(24.dp),
+                        color = bg
                     ) {
-                        Box {
-                            ColorOsIconBadge(
-                                icon = item.icon,
-                                size = 24.dp,
-                                modifier = Modifier.alpha(if (active) 1f else 0.72f)
-                            )
-                            if (item.badge > 0 && !active) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = 5.dp, y = (-3).dp)
-                                        .size(15.dp)
-                                        .clip(CircleShape)
-                                        .background(theme.accent),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (item.badge > 9) "9+" else item.badge.toString(),
-                                        color = theme.onAccent,
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = if (active) 16.dp else 14.dp,
+                                vertical = 10.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box {
+                                ColorOsIconBadge(
+                                    icon = item.icon,
+                                    size = 24.dp,
+                                    modifier = Modifier.alpha(if (active) 1f else 0.72f)
+                                )
+                                if (item.badge > 0 && !active) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 5.dp, y = (-3).dp)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(theme.accent),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (item.badge > 9) "9+" else item.badge.toString(),
+                                            color = theme.onAccent,
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
                                 }
                             }
+                            if (active) {
+                                Text(
+                                    text = item.label,
+                                    color = theme.accent,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                        AnimatedVisibility(visible = active) {
-                            Text(
-                                text = item.label,
-                                color = theme.accent,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp,
-                                maxLines = 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabHostContent(
+    currentTab: AppTab,
+    vm: FarmViewModel,
+    theme: DcsThemeSpec,
+    settings: UiSettingsState,
+    snapshot: FarmSnapshot,
+    linkStatus: com.lks.farmroot.service.LinkStatus,
+    onOpenTab: (AppTab) -> Unit
+) {
+    val visitedTabs = remember { mutableStateListOf(AppTab.DASHBOARD) }
+    val alreadyVisited = visitedTabs.contains(currentTab)
+    SideEffect {
+        if (!visitedTabs.contains(currentTab)) {
+            visitedTabs.add(currentTab)
+        }
+    }
+    val tabsToCompose = remember(visitedTabs.size, currentTab) {
+        if (alreadyVisited) visitedTabs.toList() else visitedTabs + currentTab
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        tabsToCompose.forEach { tab ->
+            key(tab) {
+                val active = tab == currentTab
+                CompositionLocalProvider(LocalSlideLayer provides if (active) 0 else -10) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(if (active) 1f else 0f)
+                            .pointerInput(active) {
+                                if (!active) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            }
+                            .layout { measurable, constraints ->
+                                if (active) {
+                                    val placeable = measurable.measure(constraints)
+                                    layout(placeable.width, placeable.height) {
+                                        placeable.place(0, 0)
+                                    }
+                                } else {
+                                    layout(0, 0) {}
+                                }
+                            }
+                    ) {
+                        when (tab) {
+                            AppTab.DASHBOARD -> DashboardScreen(
+                                vm = vm,
+                                theme = theme,
+                                settings = settings,
+                                snapshot = snapshot,
+                                linkStatus = linkStatus,
+                                onOpenTab = onOpenTab
+                            )
+                            AppTab.BOTS -> BotsScreen(
+                                vm = vm,
+                                theme = theme,
+                                settings = settings,
+                                snapshot = snapshot
+                            )
+                            AppTab.LOGS -> LogsScreen(
+                                vm = vm,
+                                theme = theme,
+                                settings = settings,
+                                snapshot = snapshot
+                            )
+                            AppTab.SYSTEM -> SystemScreen(
+                                vm = vm,
+                                theme = theme,
+                                settings = settings,
+                                snapshot = snapshot
                             )
                         }
                     }

@@ -4,6 +4,7 @@ import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,58 +40,60 @@ fun DashboardScreen(
     var rebootsExpanded by remember { mutableStateOf(false) }
     var pendingRebootAction by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+    val permissions by vm.permissions.collectAsState()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // SukiSU-style Hero Card
-        val heroTitle = when {
-            !isFarm && !linkStatus.connected -> if (isEn) "Disconnected" else "Нет связи"
-            snapshot.safeMode -> if (isEn) "Safe Mode" else "Безопасный режим"
-            snapshot.paused -> if (isEn) "Paused" else "Остановлена"
-            snapshot.scriptRunning -> if (isEn) "Working" else "Работает"
-            else -> if (isEn) "Script Idle" else "Скрипт не запущен"
-        }
-        val heroSub = when {
-            !isFarm && !linkStatus.connected ->
-                if (isEn) "Waiting for ${settings.transport.id} connection to Farm" else "Подключение к ферме (${settings.transport.id})..."
-            snapshot.quietMode.activeNow ->
-                if (isEn) "Quiet Mode active (${snapshot.quietMode.startHhMm}–${snapshot.quietMode.endHhMm})"
-                else "Беззвучный режим активен (${snapshot.quietMode.startHhMm}–${snapshot.quietMode.endHhMm})"
-            else ->
-                "${snapshot.version} · ${if (snapshot.bots.isEmpty()) "0" else snapshot.bots.count { it.enabled }}/${snapshot.bots.size} " +
-                    (if (isEn) "bots enabled" else "ботов активно")
-        }
-        val badges = buildList {
-            add((if (isFarm) "FARM" else "ADMIN") to theme.accent)
-            add((if (settings.transport == TransportType.BLUETOOTH) "BT" else "WI-FI") to Color(0xFF1976D2))
-            if (isFarm) {
-                add((if (snapshot.rootAvailable) "ROOT" else "NO ROOT") to if (snapshot.rootAvailable) Color(0xFF2E7D32) else Color(0xFFEF6C00))
-            } else {
-                add("NO ROOT" to Color(0xFF2E7D32))
+        item(key = "hero") {
+            val heroTitle = when {
+                !isFarm && !linkStatus.connected -> if (isEn) "Disconnected" else "Нет связи"
+                snapshot.safeMode -> if (isEn) "Safe Mode" else "Безопасный режим"
+                snapshot.paused -> if (isEn) "Paused" else "Остановлена"
+                snapshot.scriptRunning -> if (isEn) "Working" else "Работает"
+                else -> if (isEn) "Script Idle" else "Скрипт не запущен"
             }
-            if (snapshot.quietMode.activeNow) {
-                add((if (isEn) "QUIET" else "ТИХИЙ") to Color(0xFF7B1FA2))
+            val heroSub = when {
+                !isFarm && !linkStatus.connected ->
+                    if (isEn) "Waiting for ${settings.transport.id} connection to Farm" else "Подключение к ферме (${settings.transport.id})..."
+                snapshot.quietMode.activeNow ->
+                    if (isEn) "Quiet Mode active (${snapshot.quietMode.startHhMm}–${snapshot.quietMode.endHhMm})"
+                    else "Беззвучный режим активен (${snapshot.quietMode.startHhMm}–${snapshot.quietMode.endHhMm})"
+                else ->
+                    "${snapshot.version} · ${if (snapshot.bots.isEmpty()) "0" else snapshot.bots.count { it.enabled }}/${snapshot.bots.size} " +
+                        (if (isEn) "bots enabled" else "ботов активно")
             }
-            if (alogsEnabled) {
-                add("ALOGS" to Color(0xFF00897B))
+            val badges = buildList {
+                add((if (isFarm) "FARM" else "ADMIN") to theme.accent)
+                add((if (settings.transport == TransportType.BLUETOOTH) "BT" else "WI-FI") to Color(0xFF1976D2))
+                if (isFarm) {
+                    add((if (snapshot.rootAvailable) "ROOT" else "NO ROOT") to if (snapshot.rootAvailable) Color(0xFF2E7D32) else Color(0xFFEF6C00))
+                } else {
+                    add("NO ROOT" to Color(0xFF2E7D32))
+                }
+                if (snapshot.quietMode.activeNow) {
+                    add((if (isEn) "QUIET" else "ТИХИЙ") to Color(0xFF7B1FA2))
+                }
+                if (alogsEnabled) {
+                    add("ALOGS" to Color(0xFF00897B))
+                }
             }
-        }
 
-        SukiHeroCard(
-            theme = theme,
-            title = heroTitle,
-            subtitle = heroSub,
-            badges = badges,
-            isAlert = snapshot.safeMode,
-            onClick = { vm.registerHeroTap() }
-        )
+            SukiHeroCard(
+                theme = theme,
+                title = heroTitle,
+                subtitle = heroSub,
+                badges = badges,
+                isAlert = snapshot.safeMode,
+                onClick = { vm.registerHeroTap() }
+            )
+        }
 
         // Two SukiSU-style metric cards
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        item(key = "metrics_row1") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             DcsCard(
                 theme = theme,
                 modifier = Modifier
@@ -152,8 +155,10 @@ fun DashboardScreen(
                 }
             }
         }
+        }
 
         // Second metric row: Happ VPN / TG + Farm Ping ("Отклик от фермы")
+        item(key = "metrics_row2") {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             DcsCard(theme = theme, modifier = Modifier.weight(1f)) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -204,11 +209,12 @@ fun DashboardScreen(
                 }
             }
         }
+        }
 
-        val permissions by vm.permissions.collectAsState()
         val appBatMissing = permissions.any { it.key == "battery" && !it.granted }
         val termuxBatMissing = isFarm && permissions.any { it.key == "battery_termux" && !it.granted }
         if (appBatMissing || termuxBatMissing) {
+            item(key = "battery_warn") {
             DcsCard(theme = theme, useSurface2 = true) {
                 Column(
                     modifier = Modifier
@@ -253,10 +259,12 @@ fun DashboardScreen(
                     }
                 }
             }
+            }
         }
 
         // Script not running / missing quick helper on Farm
         if (isFarm && (!snapshot.scriptInstalled || !snapshot.scriptRunning)) {
+            item(key = "script_helper") {
             DcsCard(theme = theme, useSurface2 = true) {
                 Row(
                     modifier = Modifier
@@ -294,9 +302,11 @@ fun DashboardScreen(
                     )
                 }
             }
+            }
         }
 
         // Central Main Menu Controls
+        item(key = "main_controls") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -399,8 +409,10 @@ fun DashboardScreen(
                 )
             }
         }
+        }
 
         // Quiet Mode Quick Card (from Main Menu)
+        item(key = "quiet_mode") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -499,9 +511,11 @@ fun DashboardScreen(
                 }
             }
         }
+        }
 
         // Selective run chips
         if (snapshot.bots.isNotEmpty()) {
+            item(key = "selective_run") {
             DcsCard(theme = theme) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -529,9 +543,11 @@ fun DashboardScreen(
                     }
                 }
             }
+            }
         }
 
         // Reboot options card
+        item(key = "reboots") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -624,6 +640,7 @@ fun DashboardScreen(
                 }
             }
         }
+        }
 
         @Composable
         fun infoRow(k: String, v: String) {
@@ -647,11 +664,12 @@ fun DashboardScreen(
             }
         }
 
+        // Card 1: Farm Info (always shown)
+        item(key = "farm_info") {
         val farmRomDisplay = snapshot.farmRomFull
             .ifBlank { snapshot.farmDeviceInfo.romLine }
             .ifBlank { if (isFarm) vm.romProfile.fullRomLine else "—" }
 
-        // Card 1: Farm Info (always shown)
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -675,8 +693,10 @@ fun DashboardScreen(
                 infoRow(if (isEn) "Device & ROM" else "Прошивка", farmRomDisplay)
             }
         }
+        }
 
         // Card 2: Admin Device Info (shown in both Farm and Admin modes)
+        item(key = "admin_info") {
         val adminInfo = if (!isFarm) vm.buildLocalDevicePeerInfo(snapshot, linkStatus) else snapshot.adminPeerInfo
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -704,8 +724,7 @@ fun DashboardScreen(
                 )
             }
         }
-
-        Spacer(Modifier.height(84.dp))
+        }
     }
 
     if (showEmergencyConfirm) {

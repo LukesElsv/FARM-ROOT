@@ -9,15 +9,24 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Forced verbose diagnostics logger (ALOGS).
- * Completely dormant (0 I/O, 0 memory churn) unless unlocked via 10 taps on the hero card.
+ * Completely dormant unless unlocked via 10 taps on the hero card.
+ * All disk I/O, string joins, and remote sync happen off the calling/UI thread.
  */
 object ALogger {
-    private const val MAX_LINES = 2000
+    private const val MAX_LINES = 1000
     private val lock = Any()
     private val lines = ArrayDeque<String>(MAX_LINES + 32)
+    private val pendingQueue = ConcurrentLinkedQueue<Pair<String, Boolean>>()
+    private val flushScheduled = AtomicBoolean(false)
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "farm-alogs-io").apply { isDaemon = true }
+    }
     private val sdf = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val tokenMask = Regex("""bot\d+:[A-Za-z0-9_-]{10,}""")
     private val embeddedTagRegex = Regex("""^(?:\d{2}:\d{2}:\d{2}(?:\.\d{3})?\s*\|\s*)?\[([A-Z0-9_-]{2,18})]\s*(.*)$""")
@@ -27,6 +36,9 @@ object ALogger {
 
     private val _text = MutableStateFlow("")
     val textFlow: StateFlow<String> = _text.asStateFlow()
+
+    @Volatile
+    private var lastUiEmitMs = 0L
 
     @Volatile
     var remoteSyncSink: ((String) -> Unit)? = null
@@ -47,11 +59,13 @@ object ALogger {
     fun init(context: Context, initialEnabled: Boolean) {
         localFile = File(context.applicationContext.filesDir, "alogs.log")
         _enabled.value = initialEnabled
-        writeFlagFile(initialEnabled)
-        if (initialEnabled) {
-            reloadFromDisk()
-        } else {
-            clear(context)
+        executor.execute {
+            writeFlagFile(initialEnabled)
+            if (initialEnabled) {
+                reloadFromDisk()
+            } else {
+                clearSync(context)
+            }
         }
     }
 
@@ -61,11 +75,14 @@ object ALogger {
         localFile = File(context.applicationContext.filesDir, "alogs.log")
         AppPrefs(context).alogsEnabled = enabled
         _enabled.value = enabled
-        writeFlagFile(enabled)
+        executor.execute {
+            writeFlagFile(enabled)
+            if (!enabled) {
+                clearSync(context)
+            }
+        }
         if (enabled) {
             log("ALOGS", "[$sourceTag] Forced ALOGS enabled — logging App/UI/Power/Net/Focus/Link/Happ/Macro/TG-XML/User-Ext")
-        } else {
-            clear(context)
         }
     }
 
@@ -90,20 +107,49 @@ object ALogger {
         val ts = synchronized(sdf) { sdf.format(Date()) }
         val cleanMsg = sanitize(message.replace("\r", " ").replace("\n", " | "))
         val entry = "$ts [$tag] $cleanMsg"
-        val snapshotText: String
-        synchronized(lock) {
-            lines.addLast(entry)
-            while (lines.size > MAX_LINES) {
-                lines.removeFirst()
+        pendingQueue.add(entry to fromRemote)
+        scheduleFlush()
+    }
+
+    private fun scheduleFlush() {
+        if (flushScheduled.compareAndSet(false, true)) {
+            executor.execute {
+                try {
+                    flushPending()
+                } finally {
+                    flushScheduled.set(false)
+                    if (!pendingQueue.isEmpty()) {
+                        scheduleFlush()
+                    }
+                }
             }
-            snapshotText = lines.joinToString("\n")
+        }
+    }
+
+    private fun flushPending() {
+        val batch = mutableListOf<Pair<String, Boolean>>()
+        while (batch.size < 100) {
+            val item = pendingQueue.poll() ?: break
+            batch.add(item)
+        }
+        if (batch.isEmpty()) return
+
+        val fileBlock = StringBuilder(batch.size * 64)
+        synchronized(lock) {
+            for ((entry, _) in batch) {
+                lines.addLast(entry)
+                while (lines.size > MAX_LINES) {
+                    lines.removeFirst()
+                }
+                fileBlock.append(entry).append('\n')
+            }
             try {
-                localFile?.appendText("$entry\n", Charsets.UTF_8)
+                localFile?.appendText(fileBlock.toString(), Charsets.UTF_8)
                 val sdFile = FarmPaths.alogsLogFile
                 if (sdFile.parentFile?.exists() == true || FarmPaths.detectFarmFilesExist()) {
                     FarmPaths.logsDir.mkdirs()
-                    sdFile.appendText("$entry\n", Charsets.UTF_8)
-                    if (sdFile.length() > 2_097_152L) {
+                    sdFile.appendText(fileBlock.toString(), Charsets.UTF_8)
+                    if (sdFile.length() > 1_048_576L) {
                         val tail = sdFile.readLines(Charsets.UTF_8).takeLast(MAX_LINES).joinToString("\n") + "\n"
                         sdFile.writeText(tail, Charsets.UTF_8)
                     }
@@ -111,16 +157,32 @@ object ALogger {
             } catch (_: Throwable) {
             }
         }
-        _text.value = snapshotText
-        if (!fromRemote) {
-            try {
-                remoteSyncSink?.invoke(entry)
-            } catch (_: Throwable) {
+
+        val now = System.currentTimeMillis()
+        if (now - lastUiEmitMs >= 300L || pendingQueue.isEmpty()) {
+            lastUiEmitMs = now
+            _text.value = synchronized(lock) { lines.joinToString("\n") }
+        }
+
+        val sink = remoteSyncSink
+        if (sink != null) {
+            for ((entry, fromRemote) in batch) {
+                if (!fromRemote) {
+                    try {
+                        sink.invoke(entry)
+                    } catch (_: Throwable) {
+                    }
+                }
             }
         }
     }
 
     fun clear(context: Context? = null) {
+        pendingQueue.clear()
+        executor.execute { clearSync(context) }
+    }
+
+    private fun clearSync(context: Context? = null) {
         synchronized(lock) {
             lines.clear()
             try { localFile?.writeText("", Charsets.UTF_8) } catch (_: Throwable) {}
@@ -136,6 +198,13 @@ object ALogger {
     }
 
     fun currentText(): String = _text.value
+
+    fun currentTailText(maxLines: Int = 80): String {
+        return synchronized(lock) {
+            if (lines.isEmpty()) ""
+            else lines.takeLast(maxLines).joinToString("\n")
+        }
+    }
 
     private fun reloadFromDisk() {
         synchronized(lock) {
@@ -155,4 +224,3 @@ object ALogger {
         }
     }
 }
-

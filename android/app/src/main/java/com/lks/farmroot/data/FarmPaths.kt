@@ -41,6 +41,7 @@ object FarmPaths {
     val batteryChargeFile: File get() = File(stateDir, "battery_charge.txt")
 
     val reportIntervalFile: File get() = File(settingsDir, "report_interval.txt")
+    val nextReportFile: File get() = File(settingsDir, "next_report.txt")
     val autostartEnabledFile: File get() = File(settingsDir, "autostart_enabled.txt")
     val autostartIntervalFile: File get() = File(settingsDir, "autostart_interval.txt")
     val screenOffEnabledFile: File get() = File(settingsDir, "screen_off_enabled.txt")
@@ -58,6 +59,7 @@ object FarmPaths {
     val macroLogFile: File get() = File(logsDir, "macro.log")
     val macroReportFile: File get() = File(logsDir, "macro_report.log")
     val diagReportFile: File get() = File(logsDir, "diag_report.log")
+    val statusReportsFile: File get() = File(logsDir, "status_reports.jsonl")
     val alogsLogFile: File get() = File(logsDir, "alogs.log")
     val tgBotsOnlyLogFile: File get() = File(logsDir, "alogs_tg_bots.log")
     val alogsFlagFile: File get() = File(stateDir, "alogs_enabled.flag")

@@ -35,7 +35,9 @@ data class UiSettingsState(
     val language: AppLanguage = AppLanguage.RU,
     val notifySystemEnabled: Boolean = true,
     val bootAutostartEnabled: Boolean = true,
-    val bootAutostartDelaySec: Int = 10
+    val bootAutostartDelaySec: Int = 10,
+    val osBrainMode: OsBrainMode = OsBrainMode.AUTO,
+    val effectiveOsBrain: OsBrainMode = OsBrainMode.AOSP
 )
 
 class FarmViewModel(application: Application) : AndroidViewModel(application) {
@@ -128,7 +130,9 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
         language = prefs.language,
         notifySystemEnabled = prefs.notifySystemEnabled,
         bootAutostartEnabled = prefs.bootAutostartEnabled,
-        bootAutostartDelaySec = prefs.bootAutostartDelaySec
+        bootAutostartDelaySec = prefs.bootAutostartDelaySec,
+        osBrainMode = prefs.osBrainMode,
+        effectiveOsBrain = prefs.effectiveOsBrain()
     )
 
     private fun syncUiSettings() {
@@ -158,11 +162,13 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshLocalPermissionsAndChannels() {
-        val role = if (prefs.role == DeviceRole.UNSET) {
-            if (farmFilesDetected) DeviceRole.FARM else DeviceRole.ADMIN
-        } else prefs.role
-        _permissions.value = PermissionHelper.getChecklist(appCtx, role)
-        _channelStates.value = NotificationHelper.readChannelStates(appCtx, prefs)
+        viewModelScope.launch(Dispatchers.IO) {
+            val role = if (prefs.role == DeviceRole.UNSET) {
+                if (farmFilesDetected) DeviceRole.FARM else DeviceRole.ADMIN
+            } else prefs.role
+            _permissions.value = PermissionHelper.getChecklist(appCtx, role)
+            _channelStates.value = NotificationHelper.readChannelStates(appCtx, prefs)
+        }
     }
 
     fun grantAllPermissionsViaRoot() {
@@ -208,8 +214,10 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installScriptFromSetup(andStart: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            _busyText.value = "Установка скрипта V3.03.100..."
-            val (ok, msg) = storage.installOrRestoreScript()
+            val isEn = prefs.language == AppLanguage.EN
+            val brain = prefs.effectiveOsBrain()
+            _busyText.value = if (isEn) "Installing V3.03.100 (${brain.name})..." else "Установка V3.03.100 (${if (brain == OsBrainMode.COLOROS) "ColorOS" else "AOSP"})..."
+            val (ok, msg) = storage.installOrRestoreScript(brain)
             if (ok && andStart) {
                 storage.startFarmScript()
             }
@@ -217,6 +225,43 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
             FarmRuntimeBus.snapshot.value = storage.buildSnapshot(false, ip, 30310)
             _busyText.value = null
             showLocalPopup(if (ok) Severity.INFO else Severity.CRITICAL, "SCRIPT", "Скрипт V3.03.100", msg)
+        }
+    }
+
+    fun setOsBrainMode(mode: OsBrainMode, reinstallScript: Boolean = true) {
+        val prevEffective = prefs.effectiveOsBrain()
+        prefs.osBrainMode = mode
+        val nextEffective = prefs.effectiveOsBrain()
+        syncUiSettings()
+        haptics.play(HapticPattern.SELECT)
+        ALogger.log("OS-BRAIN", "Selected mode=${mode.id} effective=${nextEffective.id} (prev=${prevEffective.id})")
+
+        if (prefs.role != DeviceRole.FARM) return
+        if (!reinstallScript && prevEffective == nextEffective) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val isEn = prefs.language == AppLanguage.EN
+            val brainLabel = if (nextEffective == OsBrainMode.COLOROS) "ColorOS" else "AOSP (база NABL4)"
+            _busyText.value = if (isEn) "Switching engine to $brainLabel..." else "Установка движка: $brainLabel..."
+            val wasRunning = storage.isScriptProcessAlive()
+            if (wasRunning && prefs.onboardingDone) {
+                storage.stopFarmScript()
+                delay(300L)
+            }
+            val (ok, msg) = storage.installOrRestoreScript(nextEffective)
+            storage.syncRootBootAutostartScript()
+            if (ok && wasRunning && prefs.onboardingDone) {
+                storage.startFarmScript()
+            }
+            val ip = FarmServerManager.getLocalIpAddress()
+            FarmRuntimeBus.snapshot.value = storage.buildSnapshot(false, ip, 30310)
+            _busyText.value = null
+            showLocalPopup(
+                if (ok) Severity.INFO else Severity.HIGH,
+                "OS_BRAIN",
+                if (isEn) "Engine Mode: $brainLabel" else "Режим движка: $brainLabel",
+                msg
+            )
         }
     }
 
@@ -437,6 +482,7 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
         syncUiSettings()
         if (role == DeviceRole.FARM) {
             viewModelScope.launch(Dispatchers.IO) {
+                storage.syncBundledV303ScriptIfUpdated()
                 PermissionHelper.grantAllPermissionsViaRoot(appCtx, storage.happPackage())
                 storage.syncRootBootAutostartScript()
                 refreshLocalPermissionsAndChannels()
@@ -566,9 +612,11 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPairedBtDevices() {
-        val cli = FarmForegroundService.activeInstance?.getAdminClient()
-            ?: com.lks.farmroot.transport.AdminClientManager(appCtx, prefs)
-        _pairedBt.value = cli.listPairedBtDevices()
+        viewModelScope.launch(Dispatchers.IO) {
+            val cli = FarmForegroundService.activeInstance?.getAdminClient()
+                ?: com.lks.farmroot.transport.AdminClientManager(appCtx, prefs)
+            _pairedBt.value = cli.listPairedBtDevices()
+        }
     }
 
     fun registerHeroTap() {
@@ -690,6 +738,13 @@ class FarmViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.bootAutostartDelaySec = d
                 syncUiSettings()
                 cur.copy(bootAutostartEnabled = en, bootAutostartDelaySec = d)
+            }
+            "set_report_interval" -> {
+                val sec = params.optLong("seconds", cur.reportIntervalSec).coerceAtLeast(60L)
+                cur.copy(
+                    reportIntervalSec = sec,
+                    nextReportEpoch = nowSec + sec
+                )
             }
             "delay_bot" -> {
                 val id = params.optString("botId")

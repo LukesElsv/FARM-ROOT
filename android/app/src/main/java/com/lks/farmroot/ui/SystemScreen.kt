@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -73,6 +74,9 @@ fun SystemScreen(
     var reportInput by remember(snapshot.reportIntervalSec) {
         mutableStateOf(FarmScheduleFormat.formatIntervalHhmmCompact(snapshot.reportIntervalSec))
     }
+    var showCustomReport by remember(snapshot.reportIntervalSec) {
+        mutableStateOf(snapshot.reportIntervalSec !in listOf(300L, 900L, 1800L, 3600L, 7200L))
+    }
     var screenDelayInput by remember(snapshot.screenOffDelaySec) { mutableStateOf(snapshot.screenOffDelaySec.toString()) }
 
     LaunchedEffect(Unit) {
@@ -80,14 +84,13 @@ fun SystemScreen(
         if (!isFarm) vm.refreshPairedBtDevices()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (isFarm) {
+            item(key = "connected_admins") {
             DcsCard(theme = theme) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -174,9 +177,11 @@ fun SystemScreen(
                     }
                 }
             }
+            }
         }
 
         // 1. Device Role Switch
+        item(key = "device_role") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(if (isEn) "Device Role" else "Тип устройства", color = theme.text, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
@@ -212,8 +217,22 @@ fun SystemScreen(
                 )
             }
         }
+        }
+
+        // 1b. Dual OS Brain Mode (Auto / AOSP NABL4 / ColorOS)
+        item(key = "os_brain_mode") {
+            OsBrainSelectorCard(
+                vm = vm,
+                theme = theme,
+                settings = settings,
+                isEn = isEn,
+                isFarm = isFarm,
+                reinstallOnSelect = isFarm
+            )
+        }
 
         // 2. Connection & Password (BT + Wi-Fi)
+        item(key = "connection") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -393,8 +412,10 @@ fun SystemScreen(
                 }
             }
         }
+        }
 
         // 3. Telegram Bot Connection
+        item(key = "telegram") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -451,8 +472,10 @@ fun SystemScreen(
                 )
             }
         }
+        }
 
         // 4. Notifications Management + Two-Way System Channels
+        item(key = "notifications") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -532,8 +555,10 @@ fun SystemScreen(
                 }
             }
         }
+        }
 
         // 5. Farm Boot Autostart & Timings
+        item(key = "autostart_timings") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -726,48 +751,128 @@ fun SystemScreen(
                     }
                 }
 
-                // Report interval in 0230 format
-                val parsedRep = FarmScheduleFormat.parseIntervalFlexible(reportInput)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DcsTextField(
-                        value = reportInput,
-                        onValueChange = { reportInput = it },
-                        label = if (isEn) "Report interval (0230 = 2h 30m)" else "Интервал отчётов (напр. 0230 = 2ч 30м)",
-                        placeholder = "0100 / 0230",
-                        theme = theme,
-                        modifier = Modifier.weight(1f)
+                HorizontalDivider(color = theme.border)
+
+                // Report interval presets (5m, 15m, 30m, 1h, 2h) + Custom 0230 format + Send Report Now
+                val curRepHuman = FarmScheduleFormat.formatIntervalHuman(snapshot.reportIntervalSec, isEn)
+                val nextRepInfo = if (snapshot.nextReportEpoch > 0L) {
+                    val leftSec = (snapshot.nextReportEpoch - (System.currentTimeMillis() / 1000L)).coerceAtLeast(0L)
+                    if (leftSec == 0L) (if (isEn) " · due now" else " · скоро")
+                    else {
+                        val h = leftSec / 3600L
+                        val m = (leftSec % 3600L) / 60L
+                        val s = leftSec % 60L
+                        val tStr = "%02d:%02d:%02d".format(h, m, s)
+                        if (isEn) " · next in $tStr" else " · до отчёта $tStr"
+                    }
+                } else ""
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (isEn) "Status Reports (System Notification & Logs)" else "Отчёты статуса (в систему и логи)",
+                        color = theme.text,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp
                     )
+                    Text(
+                        text = (if (isEn) "Every $curRepHuman" else "Сейчас: каждые $curRepHuman") + nextRepInfo,
+                        color = theme.muted,
+                        fontSize = 11.5.sp
+                    )
+                    val reportPresets = if (isEn) {
+                        listOf(300L to "5m", 900L to "15m", 1800L to "30m", 3600L to "1h", 7200L to "2h")
+                    } else {
+                        listOf(300L to "5м", 900L to "15м", 1800L to "30м", 3600L to "1ч", 7200L to "2ч")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        reportPresets.forEach { (secVal, labelVal) ->
+                            DcsGlowChip(
+                                text = labelVal,
+                                selected = !showCustomReport && snapshot.reportIntervalSec == secVal,
+                                theme = theme,
+                                onClick = {
+                                    showCustomReport = false
+                                    reportInput = FarmScheduleFormat.formatIntervalHhmmCompact(secVal)
+                                    vm.haptics.play(HapticPattern.TAP)
+                                    vm.sendAction("set_report_interval", JSONObject().put("seconds", secVal))
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    DcsGlowChip(
+                        text = if (isEn) "More (custom 0230...)" else "Более (ввести своё, напр. 0230)",
+                        selected = showCustomReport,
+                        theme = theme,
+                        onClick = { showCustomReport = !showCustomReport },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (showCustomReport) {
+                        val parsedRep = FarmScheduleFormat.parseIntervalFlexible(reportInput)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            DcsTextField(
+                                value = reportInput,
+                                onValueChange = { reportInput = it },
+                                label = if (isEn) "Report interval (0230 = 2h 30m)" else "Интервал отчётов (напр. 0230 = 2ч 30м)",
+                                placeholder = "0100 / 0230",
+                                theme = theme,
+                                modifier = Modifier.weight(1f)
+                            )
+                            DcsGlowButton(
+                                text = "Ок",
+                                theme = theme,
+                                primary = true,
+                                enabled = parsedRep != null,
+                                onClick = {
+                                    val sec = parsedRep ?: return@DcsGlowButton
+                                    vm.haptics.play(HapticPattern.TAP)
+                                    vm.sendAction("set_report_interval", JSONObject().put("seconds", sec))
+                                }
+                            )
+                        }
+                        Text(
+                            text = if (parsedRep != null) {
+                                val hTxt = FarmScheduleFormat.formatIntervalHuman(parsedRep, isEn)
+                                if (isEn) "✓ Every $hTxt" else "✓ Каждые $hTxt"
+                            } else {
+                                if (isEn) "⚠️ Format: 0230 (2h 30m), 60m, 2h" else "⚠️ Формат: 0230 (2ч 30м), 60m, 2h"
+                            },
+                            color = if (parsedRep != null) (if (theme.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)) else Color(0xFFD32F2F),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     DcsGlowButton(
-                        text = "Ок",
+                        text = if (isEn) "Send Full Report Now" else "Отправить отчёт сейчас",
                         theme = theme,
                         primary = false,
-                        enabled = parsedRep != null,
+                        icon = CosIcon.NOTIFICATIONS,
                         onClick = {
-                            val sec = parsedRep ?: return@DcsGlowButton
-                            vm.sendAction("set_report_interval", JSONObject().put("seconds", sec))
-                        }
+                            vm.haptics.play(HapticPattern.TAP)
+                            vm.sendAction("send_report")
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Text(
-                    text = if (parsedRep != null) {
-                        val hTxt = FarmScheduleFormat.formatIntervalHuman(parsedRep, isEn)
-                        if (isEn) "✓ Every $hTxt" else "✓ Каждые $hTxt"
-                    } else {
-                        if (isEn) "⚠️ Format: 0230 (2h 30m), 60m, 2h" else "⚠️ Формат: 0230 (2ч 30м), 60m, 2h"
-                    },
-                    color = if (parsedRep != null) (if (theme.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)) else Color(0xFFD32F2F),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
+        }
         }
 
         // 6. Script, Dependencies, Safe Mode & Versions
+        item(key = "script_versions") {
         DcsCard(theme = theme) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ColorOsIconBadge(CosIcon.TERMINAL, size = 24.dp)
-                    Text(if (isEn) "Script & Versions (Termux)" else "Скрипт, зависимости и версии", color = theme.text, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Column {
+                        Text(if (isEn) "Script & Versions (Termux)" else "Скрипт, зависимости и версии", color = theme.text, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        val activeBrainTxt = if (settings.effectiveOsBrain == OsBrainMode.COLOROS) "ColorOS" else "AOSP (база NABL4)"
+                        Text(
+                            text = if (isEn) "Active engine brain: $activeBrainTxt" else "Активный мозг скрипта: $activeBrainTxt",
+                            color = theme.accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
                 if (isFarm) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -898,9 +1003,11 @@ fun SystemScreen(
                 }
             }
         }
+        }
 
         // Hidden ALOGS Dual-Device Detailed Hardware & Telecom Diagnostics Card (only visible when unlocked)
         if (alogsEnabled) {
+            item(key = "alogs_tech_info") {
             val farmDev = if (isFarm) vm.buildLocalDevicePeerInfo(snapshot, linkStatus) else snapshot.farmDeviceInfo
             val adminDev = if (!isFarm) vm.buildLocalDevicePeerInfo(snapshot, linkStatus) else snapshot.adminPeerInfo
             DcsCard(theme = theme) {
@@ -937,9 +1044,11 @@ fun SystemScreen(
                     techBlock(if (isEn) "🎛 Admin Device" else "🎛 Устройство-Администратор", adminDev)
                 }
             }
+            }
         }
 
         // 8. Expandable Permissions Checklist
+        item(key = "permissions_checklist") {
         PermissionsChecklistBlock(
             permissions = permissions,
             theme = theme,
@@ -948,8 +1057,7 @@ fun SystemScreen(
             onGrantViaRoot = if (isFarm) ({ vm.grantAllPermissionsViaRoot() }) else null,
             onRefresh = { vm.refreshLocalPermissionsAndChannels() }
         )
-
-        Spacer(Modifier.height(84.dp))
+        }
     }
 }
 

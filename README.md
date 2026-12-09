@@ -1,4 +1,4 @@
-# 🌾 FARM-ROOT V3.03.100 (`NABL4 · RS`) — Android App + Termux Automation Engine
+# 🌾 FARM-ROOT V3.03.100 (`NABL14 · RS`) — Android App + Termux Automation Engine
 
 [⬇️ English version below](#english-version)
 
@@ -56,7 +56,7 @@
 
 #### 4. Вкладка «Логи» (`Logs`)
 Инструмент контроля выполнения команд и поиска причин сбоев:
-* **Потоковые журналы:** раздельное чтение логов локальных событий (`app_events`), выполнения макросов (`macro.log`), отчётов сборов (`macro_report.log`), ошибок и перезапусков (`crashes.log`), подробного журнала (`verbose.log`), диагностики (`diag_report.log`) и отладочного канала **`ALOGS`** (фокус окон, нажатия, состояние сети, Happ VPN).
+* **Потоковые журналы и отчёты:** раздельное чтение логов локальных событий (`app_events`), **системных отчётов статуса (`status_reports.jsonl` — отдельная вкладка «Отчёты» сверху)**, выполнения макросов (`macro.log`), отчётов сборов (`macro_report.log`), ошибок и перезапусков (`crashes.log`), подробного журнала (`verbose.log`), диагностики (`diag_report.log`) и отладочного канала **`ALOGS`** (фокус окон, нажатия, состояние сети, Happ VPN). Полный отчёт статуса фермы (формата `V2.9.3.26`) автоматически отправляется напрямую в системные уведомления Android даже без Telegram.
 * **Справочник кодов ошибок `E01–E30`:** встроенный каталог с расшифровкой каждого кода, вероятной причиной и пошаговой инструкцией по устранению.
 
 #### 5. Вкладка «Система» (`System`)
@@ -69,7 +69,7 @@
 * **Обслуживание и защита от Doze:** кнопки трёхуровневого перезапуска (только UI / мягкий перезапуск с движком / жёсткая перезагрузка телефона), автозапуск после загрузки ОС и снятие системных ограничений под прошивку.
 
 #### 6. Окно информации о приложении (`i`)
-Содержит краткую справку, схему работы, карточку разработчика и **является единственным местом в интерфейсе**, где отображается актуальный индекс сборки и активные метки версии (сейчас — `NABL4 · RS`).
+Содержит краткую справку, схему работы, карточку разработчика и **является единственным местом в интерфейсе**, где отображается актуальный индекс сборки и активные метки версии (сейчас — `NABL14 · RS`).
 
 ---
 
@@ -78,7 +78,7 @@
 Начиная с данного релиза в `FARM-ROOT` (а также во всех дальнейших обновлениях текущих проектов и при создании новых проектов) действует единый стандарт учёта сборок, версий и индексов через файл [`version_registry.txt`](./version_registry.txt).
 
 * **Реестр `version_registry.txt`:** для каждой версии создаётся отдельный блок с датой (отделённый пустой строкой от предыдущей версии), номером версии, счётчиком сборки и статусом всех индексов в формате **`Присутствует` / `Отсутствует`**. При выпуске новой версии счётчик сборки сбрасывается и начинается заново, а статусы индексов выставляются с нуля под новую ветку.
-* **`NABL<N>` (*Not Available But Large N*, сейчас — `NABL4`):** означает, что на раннем этапе пошаговый автоматический учёт попыток сборки не вёлся, но среди крупных сборок/релизов данной версии по оценке самого разработчика набралось примерно `N` (`4`) попыток до фиксации в реестре. При продолжении работы над текущей версией дальнейшие пересборки повышают этот счётчик.
+* **`NABL<N>` (*Not Available But Large N*, сейчас — `NABL14`):** означает, что на раннем этапе пошаговый автоматический учёт попыток сборки не вёлся, но среди крупных сборок/релизов данной версии по оценке самого разработчика набралось примерно `N` (`4`) попыток до фиксации в реестре. При продолжении работы над текущей версией дальнейшие пересборки повышают этот счётчик.
 * **Будущая метка `A<N>`:** стандартный автоматический счётчик сборки для новых версий и сборок с нуля. Показывает точное количество попыток/пересборок, которое ушло на получение версии, готовой к релизу (`A1`, `A2`, `A3`...).
 * **`LS` (*Long Support*):** сборки с долгосрочной поддержкой, которые продолжают обслуживаться и получать исправления багов даже после выхода следующего мажорного поколения (вплоть до 7 и более лет). Оптимальный выбор для старых устройств или случаев, когда новая ветка работает медленнее. Если релиз `LS` выходит со 100%-й готовностью без планов на скорое крупное обновление, значение после точки может превышать `100` (`150`, `200` и т.д.). Решение о переводе ветки в `LS` принимает исключительно разработчик/пользователь.
 * **`⚡ RS` (*Rabbit Speed*, в текущем релизе — `Присутствует`):** версии с усиленной оптимизацией производительности (в стандартном режиме и/или в режиме энергосбережения), дающей кратный прирост отзывчивости и скорости работы. Добавляется исключительно по итогам пользовательской проверки и подтверждения.
@@ -152,14 +152,14 @@
    * Multi-batch schedule builder (`⏱ Interval`, `🕐 At Time @HH:MM`, `⚡ One-shot / X-times xN / rN`);
    * Safe **1-Cycle Reschedule** (`+15m` quick shift for single-batch bots; multi-batch bots require selecting the exact batch via `✏️`).
 4. **Logs & Diagnostics (`LogsScreen`):**
-   * Separate log streams (`app_events`, `macro.log`, `macro_report.log`, `crashes.log`, `verbose.log`, `diag_report.log`, and `ALOGS`) plus the interactive **`E01–E30` Error Catalog** with causes and fixes.
+   * Separate log streams (`app_events`, **dedicated `Reports` tab with full status reports**, `macro.log`, `macro_report.log`, `crashes.log`, `verbose.log`, `diag_report.log`, and `ALOGS`) plus the interactive **`E01–E30` Error Catalog** with causes and fixes. Full multi-line status reports (`V2.9.3.26` format) are delivered directly into Android system notifications even without Telegram.
 5. **System & Security (`SystemScreen`):**
    * **Connected Admins & Trust:** admission prompt (`Accept / Reject` with persistent *"Trust until manual disconnect"*), instant 1-tap kick on Farm, and independent Farm operation (admins never pause the Farm when offline);
    * **Locked Password Change:** Admin settings only accept the login password; changing the Farm's password stays locked until login succeeds;
    * **Themes, Quiet Mode & Screen Sleep:** `17` DCS themes, `RU/EN`, `L-Haptics`, scheduled `Quiet Mode`, independent TG bot & TG notification toggles, and configurable Screen Sleep delay;
    * **Over-the-Air APK Sync (`Version Sync`):** direct `SHA-256`-verified APK transfer (`Farm ↔ Admin`), custom script installation, 3-stage relaunch escalation (UI / Soft / Hard), `RomOptimizer`, and `BootAutostartReceiver`.
 6. **About Modal (`i`):**
-   * Displays architecture summary, developer card, and is the **only place in the UI** showing build indexes and release tags (`NABL4 · RS`).
+   * Displays architecture summary, developer card, and is the **only place in the UI** showing build indexes and release tags (`NABL14 · RS`).
 
 ---
 
@@ -168,7 +168,7 @@
 Starting with this release, `FARM-ROOT` — as well as all future updates to existing projects and all newly created projects — uses [`version_registry.txt`](./version_registry.txt) to track versions, build counters, and release tags:
 
 * **Unified Registry (`version_registry.txt`):** each version gets a blank-line-separated block with its date, version number, build counter, build outcome status, and index flags in **`Present` / `Absent`** format. Starting a new version resets the build counter and re-evaluates index statuses from scratch.
-* **`NABL<N>` (*Not Available But Large N*, currently `NABL4`):** indicates that exact per-attempt build logging was not active earlier, and the developer estimated approximately `N` (`4`) major release attempts for this version prior to registry adoption. Further rebuilds on the same version increment this counter.
+* **`NABL<N>` (*Not Available But Large N*, currently `NABL14`):** indicates that exact per-attempt build logging was not active earlier, and the developer estimated approximately `N` (`4`) major release attempts for this version prior to registry adoption. Further rebuilds on the same version increment this counter.
 * **Future Standard Label `A<N>`:** automatic build attempt counter for new versions tracked from the start (`A1`, `A2`, `A3`...), recording how many build attempts were needed to produce a release-ready build.
 * **`LS` (*Long Support*, currently `Absent`):** long-term support branches maintained for up to 7+ years even after newer major generations arrive (ideal for older devices or stability-focused setups; post-dot readiness values may surpass `100` to `150`, `200`, etc.). Controlled solely by the developer/user.
 * **`⚡ RS` (*Rabbit Speed*, currently `Present`):** applied only after user verification confirming substantial multi-fold performance/responsiveness improvements (standard mode and/or power-saving mode).
